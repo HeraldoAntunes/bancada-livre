@@ -218,6 +218,12 @@ Se usar o Bancada Livre num trabalho, artigo ou material didático, cite a vers�
 Cada versão fica arquivada no Zenodo com DOI. O DOI geral, que leva sempre à versão mais recente, é
 [10.5281/zenodo.23696269](https://doi.org/10.5281/zenodo.23696269).
 
+## Registro
+Programa de computador registrado no INPI (Instituto Nacional da Propriedade Industrial) sob o nº
+**BR 51 2026 010253-7**, com o certificado publicado na Revista da Propriedade Industrial nº 2914, de 10/11/2026.
+O registro é da versão 2.1.3; as versões seguintes são derivações dela. O registro prova a autoria e a data; o
+programa continua livre, sob a licença MIT.
+
 ## Como foi feito
 
 O Bancada Livre foi criado e dirigido por **Heraldo Antunes**, para as suas aulas. Foi feito com apoio de

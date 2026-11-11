@@ -29,3 +29,6 @@ identifiers:
   - type: doi
     value: "10.5281/zenodo.23696269"
     description: "DOI de todas as versões no Zenodo (aponta sempre para a mais recente)"
+  - type: other
+    value: "BR 51 2026 010253-7"
+    description: "Registro de programa de computador no INPI (versão 2.1.3)"
