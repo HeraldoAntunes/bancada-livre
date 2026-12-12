@@ -185,8 +185,11 @@ exige revisão 0 e conteúdo de peças/fios igual. O storage antigo passa a ser 
 abrir o atual novo e corrigir o storage na gravação seguinte. Registro malformado ou com conteúdo diferente é ignorado.
 A implementação e a recuperação desse registro fazem parte obrigatória da integração Rust.
 
-Uma cópia recusada é guardada em `simulador-portas:autosave-recusado`, quando disponível.
-Durante uma escolha pendente, até essa escrita é adiada para garantir fechamento sem gravação.
+Cada cópia recusada é guardada, quando o armazenamento deixa, na lista `simulador-portas:autosave-recusados` (sem
+repetir, somando as aberturas), e a mais recente também em `simulador-portas:autosave-recusado`, a chave antiga.
+Isso acontece já na abertura, também quando ela vai direto para a escolha pendente (desde a 2.1.4): escolher uma
+versão regrava o autosave, e a cópia recusada não pode depender dele. Essas chaves não mudam nenhuma fonte do
+circuito, então fechar sem escolher continua sem gravar circuito nenhum.
 Se o armazenamento falhar, a tentativa de recuperação não apaga os bytes originais.
 Queda de energia ou encerramento forçado podem perder alterações ainda não confirmadas; a barra informa falhas.
 Os testes TypeScript simulam a ponte; eles não comprovam atomicidade, durabilidade nem encerramento do executável.

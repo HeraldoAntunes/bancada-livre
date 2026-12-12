@@ -5,7 +5,6 @@
 // Dois tipos de chip: de PORTAS (coleção de portas independentes) e de FUNÇÃO
 // (bloco único, ex.: decodificador 7448).
 
-import { DIGIT_SEGMENTS } from './display'
 import { pinKey, type CircuitComponent, type GateType, type Signal } from './types'
 import { CHIP_7474, CHIP_7476, CHIP_74161, CHIP_74164, type ChipSeq } from './icsSequenciais'
 
@@ -97,8 +96,18 @@ function quad(id: ChipId, type: GateType, title: string, pins: [number, number, 
 // ---- 7448: decodificador BCD → 7 segmentos (saídas ativas em nível ALTO) ----
 // Pinagem real (DIP-16): B=1, C=2, LT=3, BI/RBO=4, RBI=5, D=6, A=7, GND=8,
 // e=9, d=10, c=11, b=12, a=13, g=14, f=15, VCC=16.
-// Simplificação didática fiel ao TTL: entrada desconectada "flutua" em 1 —
-// por isso LT/RBI/BI podem ficar soltos para operação normal.
+// Regra TTL do programa: entrada desconectada "flutua" em 1, por isso LT/RBI/BI podem ficar soltos para
+// operação normal. Os dígitos seguem a tabela T2 da folha de dados da TI (SDLS111): o 6 e o 9 saem sem cauda.
+
+/**
+ * Segmentos a..g do 7448 para 0 a 15 (SDLS111, p. 4, tabela T2): o 6 sem o a e o 9 sem o d; de 10 a 14, as formas
+ * parciais que o chip real mostra; o 15 apaga.
+ */
+export const SEGMENTOS_7448: readonly string[] = [
+  '1111110', '0110000', '1101101', '1111001', '0110011',
+  '1011011', '0011111', '1110000', '1111111', '1110011',
+  '0001101', '0011001', '0100011', '1001011', '0001111', '0000000',
+]
 
 /** Entrada de controle TTL: solta (X) flutua em 1, como no chip real (mesma regra do 7448). */
 const ttl = (v: Signal): Signal => (v === 'X' ? 1 : v)
@@ -118,8 +127,7 @@ function eval7448(ins: Signal[]): Signal[] {
   const value =
     (data[3] === 1 ? 8 : 0) + (data[2] === 1 ? 4 : 0) + (data[1] === 1 ? 2 : 0) + (data[0] === 1 ? 1 : 0)
   if (rbi === 0 && value === 0) return [...SEG_OFF] // apagamento do zero (ripple blanking)
-  if (value > 9) return [...SEG_OFF] // didático: o chip real mostra padrões parciais
-  return [...DIGIT_SEGMENTS[value]].map((ch) => (ch === '1' ? 1 : 0) as Signal)
+  return [...SEGMENTOS_7448[value]].map((ch) => (ch === '1' ? 1 : 0) as Signal)
 }
 
 const CHIP_7448: ChipDef = {

@@ -65,6 +65,30 @@ describe('próximo estado de cada tipo', () => {
   })
 })
 
+describe('clock solto (sem fio)', () => {
+  it('flip-flop solto: ligar no clock um fio já em 1 não é borda', () => {
+    const cs0 = [comp('hi', 'LEVEL_HIGH'), comp('f', 'FF_D')]
+    const ws0 = [wire('w1', 'hi', 'out', 'f', 'd')]
+    let cs = assentar(cs0, ws0).components
+    const ws = [...ws0, wire('w2', 'hi', 'out', 'f', 'clk')]
+    cs = assentar(cs, ws).components
+    expect(q(cs, ws, 'f')).toBe(0)
+  })
+
+  it('7474: clock solto conta como 1 (regra TTL), então ligar nele um fio em 1 não é borda', () => {
+    const cs0 = [comp('hi', 'LEVEL_HIGH'), comp('lo', 'LEVEL_LOW'), comp('ic', 'IC', { chip: '7474' })]
+    const ws0 = [
+      wire('wv', 'hi', 'out', 'ic', 'p14'),
+      wire('wg', 'lo', 'out', 'ic', 'p7'),
+      wire('wd', 'hi', 'out', 'ic', 'p2'), // 1D = 1
+    ]
+    let cs = assentar(cs0, ws0).components
+    const ws = [...ws0, wire('wc', 'hi', 'out', 'ic', 'p3')] // 1CLK
+    cs = assentar(cs, ws).components
+    expect(simulate(cs, ws).pins.get(pinKey('ic', 'p5'))).toBe(0) // 1Q
+  })
+})
+
 describe('flip-flop D no circuito', () => {
   const cs0 = [comp('d', 'SWITCH'), comp('c', 'SWITCH'), comp('f', 'FF_D'), comp('l', 'LED')]
   const ws = [wire('w1', 'd', 'out', 'f', 'd'), wire('w2', 'c', 'out', 'f', 'clk'), wire('w3', 'f', 'q', 'l', 'in')]

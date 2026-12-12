@@ -247,6 +247,8 @@ let conhecidoNoLocal: string | null = null
 let abasLidas: string[] = []
 /** Onde fica guardado um salvamento que não pôde ser aberto, para não ser sobrescrito na primeira edição. */
 export const AUTOSAVE_RECUSADO_KEY = 'simulador-portas:autosave-recusado'
+/** Todas as cópias recusadas, em lista e sem repetir: uma abertura não apaga a cópia guardada por outra. */
+export const AUTOSAVE_RECUSADOS_KEY = 'simulador-portas:autosave-recusados'
 const SHOW_NAMES_KEY = 'simulador-portas:nomes'
 
 /**
@@ -346,7 +348,7 @@ const horaInformativa = (hora: number | undefined) => Number.isSafeInteger(hora)
 /** Com legado divergente, o Rust pode autorizar o principal válido; nos demais casos a pessoa escolhe. */
 function loadAutosave(): Snapshot {
   const empty: Snapshot = { components: [], wires: [] }
-  let recusado: { texto: string; motivo: string } | null = null
+  const recusados: { texto: string; motivo: string }[] = []
   let local: string | null = null
   let horaLocal = 0
   const deAbas: { chave: string; texto: string }[] = []
@@ -402,10 +404,12 @@ function loadAutosave(): Snapshot {
       validos.push({ ...candidato, data, hora: data.salvamento?.hora ?? horaInformativa(candidato.hora) })
       if (aba) { abasLidas.push(aba); temAba = true }
     } catch (e) {
-      recusado ??= { texto: candidato.texto, motivo: String(e) }
+      recusados.push({ texto: candidato.texto, motivo: String(e) })
     }
   }
   copiasRecuperacao = validos
+  // antes de qualquer saída, também a que vai direto para a pergunta de recuperação
+  if (recusados.length) guardarRecusados(recusados)
   const temLegado = validos.some(c => c.data.salvamento === undefined)
   reiniciarRevisao = revisaoAutosave === Number.MAX_SAFE_INTEGER
   precisaMigrar = temLegado || reiniciarRevisao
@@ -427,7 +431,6 @@ function loadAutosave(): Snapshot {
       }
     }
   }
-  if (recusado) guardarRecusado(recusado.texto, recusado.motivo)
   const escolha = principalSilencioso?.data ?? [...validos].sort((a, b) =>
     (b.data.salvamento?.revisao ?? 0) - (a.data.salvamento?.revisao ?? 0) ||
     (b.data.salvamento?.hora ?? 0) - (a.data.salvamento?.hora ?? 0))[0]?.data
@@ -436,11 +439,25 @@ function loadAutosave(): Snapshot {
   return { components: escolha.components, wires: escolha.wires }
 }
 
-/** Salvamento automático que não abriu: guarda à parte e avisa no console, em vez de perder em silêncio. */
-function guardarRecusado(raw: string, motivo: string) {
-  console.warn(`Bancada Livre: o circuito salvo não pôde ser aberto (${motivo}); cópia guardada em ${AUTOSAVE_RECUSADO_KEY}.`)
+/**
+ * Salvamentos automáticos que não abriram: guarda à parte e avisa no console, em vez de perder em silêncio. A lista
+ * soma as cópias de todas as aberturas (sem repetir); a chave antiga fica com a mais recente.
+ */
+function guardarRecusados(lista: { texto: string; motivo: string }[]) {
+  for (const r of lista) {
+    console.warn(`Bancada Livre: o circuito salvo não pôde ser aberto (${r.motivo}); cópia guardada em ${AUTOSAVE_RECUSADOS_KEY}.`)
+  }
   try {
-    localStorage.setItem(AUTOSAVE_RECUSADO_KEY, raw)
+    const anterior = localStorage.getItem(AUTOSAVE_RECUSADOS_KEY)
+    let existentes: string[] = []
+    if (anterior) {
+      try {
+        const salvo: unknown = JSON.parse(anterior)
+        existentes = Array.isArray(salvo) && salvo.every(c => typeof c === 'string') ? salvo : [anterior]
+      } catch { existentes = [anterior] }
+    }
+    localStorage.setItem(AUTOSAVE_RECUSADOS_KEY, JSON.stringify([...new Set([...existentes, ...lista.map(r => r.texto)])]))
+    localStorage.setItem(AUTOSAVE_RECUSADO_KEY, lista[lista.length - 1].texto)
   } catch (e) {
     console.warn('Bancada Livre: não foi possível guardar a cópia do circuito salvo.', e)
   }
@@ -1189,8 +1206,10 @@ if (typeof window !== 'undefined') {
     timer = window.setTimeout(() => void gravar(), ESPERA_AUTOSAVE_MS)
   })
   if ((precisaMigrar || corrigirLocalReiniciado) && !useCircuit.getState().recuperacao) timer = window.setTimeout(() => void gravar(), ESPERA_AUTOSAVE_MS)
+  // ao sair da página, grava o que estiver pendente: mudança esperando o temporizador ou gravação que falhou e
+  // aguarda a nova tentativa
   const descarregar = () => {
-    if (timer !== undefined) void gravar()
+    if (timer !== undefined || novaTentativa !== undefined) void gravar()
   }
   window.addEventListener?.('pagehide', descarregar)
   window.addEventListener?.('visibilitychange', () => {

@@ -50,6 +50,9 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
           <dt>Privacidade</dt>
           <dd>{SOBRE.privacidade}</dd>
 
+          <dt>Registro</dt>
+          <dd>{SOBRE.registro}</dd>
+
           <dt>Como foi feito</dt>
           <dd>{SOBRE.ia}</dd>
 

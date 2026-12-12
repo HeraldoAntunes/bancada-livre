@@ -10,10 +10,10 @@ Obrigado pelo interesse! O Bancada Livre é software livre (MIT), feito para aul
 - **Enviar código:**
   1. O núcleo de simulação (`src/engine/`) não depende da interface e tem testes próprios: mudança nele vem com
      teste. Para entender o código, leia `docs/ARQUITETURA.md`.
-  2. Sem dependência nova sem discutir antes numa *issue*. O resultado precisa continuar sendo um único arquivo HTML
-     que funciona offline e não acessa a rede.
+  2. Sem dependência nova sem discutir antes numa *issue*. O arquivo HTML continua sendo um arquivo único
+     que funciona offline e não acessa a rede (há também o programa do Windows, que embute esse mesmo HTML).
   3. O formato do circuito salvo (`.json`) é compromisso com quem já tem arquivos: mudança que quebre a abertura de
-     circuitos antigos só numa versão nova do primeiro número (2.0.0).
+     circuitos antigos só numa versão nova do primeiro número (a próxima quebra seria a 3.0.0).
   4. Antes do *pull request*, rode `npm run lint`, `npx tsc --noEmit`, `npm test` e `npm run build` (todos devem
      passar). Mudança de comportamento vem com teste que falha sem ela.
   5. Textos da interface em português do Brasil, com acentuação correta e sem travessão. Ícones novos são desenhados

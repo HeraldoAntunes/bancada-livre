@@ -594,6 +594,9 @@ export const EXAMPLES: Example[] = [
       C('e3', 'COUNTER', 40, 230, { bits: 4, freq: 1, contagem: 0, label: 'CT1' }),
       C('e4', 'IC', 320, 140, { chip: '7448' }),
       C('e5', 'DISPLAY', 620, 180, { mode: 'raw', label: 'D1' }),
+      // o que o aluno vê depois do 9: o 7448 segue o chip real (desde a 2.1.4)
+      // à esquerda: o texto passa da caixa de 120 de largura do TEXTO, e assim cabe no enquadramento do exemplo
+      C('e6', 'LABEL', 40, 500, { label: 'De 10 a 14, formas do chip real; no 15, apaga' }),
     ],
     wires: [
       W('f1', 'e1', 'out', 'e4', 'p16'), // VCC

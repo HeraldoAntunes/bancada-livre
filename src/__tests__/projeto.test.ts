@@ -19,6 +19,8 @@ import tauriConf from '../../src-tauri/tauri.conf.json'
 import cargoToml from '../../src-tauri/Cargo.toml?raw'
 import sistemaRs from '../../src-tauri/src/sistema.rs?raw'
 import instalacaoRs from '../../src-tauri/src/instalacao.rs?raw'
+import mainRs from '../../src-tauri/src/main.rs?raw'
+import capacidades from '../../src-tauri/capabilities/padrao.json'
 
 describe('versão igual em todos os lugares', () => {
   // A tela Sobre e a barra leem a versão do package.json; os demais lugares são texto.
@@ -121,6 +123,26 @@ describe('README e tela Sobre', () => {
 
   it('README e Sobre trazem o mesmo aviso de marcas', () => {
     expect(readme).toContain(SOBRE.marcas)
+  })
+
+  it('Sobre, README e CITATION trazem o mesmo número de registro no INPI', () => {
+    const numero = 'BR 51 2026 010253-7'
+    // no Sobre o número não quebra de linha (visto na janela em 10/12/2026): espaços sem quebra entre as partes
+    expect(SOBRE.registro).toBe(`Programa de computador registrado no INPI sob o nº ${numero.replace(/ /g, '\u00a0')}.`)
+    expect(readme).toContain(`**${numero}**`)
+    expect(citation).toContain(`value: "${numero}"`)
+    expect(sobreFonte).toContain('{SOBRE.registro}')
+  })
+
+  it('a descrição das permissões da janela cita todos os comandos do programa', () => {
+    const lista = /generate_handler!\[([^\]]+)\]/.exec(mainRs)![1].split(',').map(s => s.trim())
+    expect(lista.length).toBeGreaterThan(0)
+    for (const nome of lista) expect(capacidades.description).toContain(nome)
+    expect(capacidades.description).toContain(`${lista.length} comandos`)
+  })
+
+  it('Sobre cita as bibliotecas Rust do programa do Windows (THIRD-PARTY-RUST.md)', () => {
+    expect(SOBRE.terceiros).toContain('THIRD-PARTY-RUST.md')
   })
 
   it('Sobre declara privacidade, uso de IA e licença, sem travessão', () => {

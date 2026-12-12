@@ -77,7 +77,11 @@ function passoCi(c: CircuitComponent, sim: SimResult): CircuitComponent {
   const def = chipOf(c)
   const seq = def.seq!
   const ler = (n: number) => sim.pins.get(pinKey(c.id, `p${n}`)) ?? 'X'
-  const niveis = seq.clocks.map((n) => (ler(n) === 1 ? 1 : 0) as 0 | 1)
+  // regra TTL do programa: clock solto (X) conta como 1; em conflito (E) fica o nível já visto, sem borda
+  const niveis = seq.clocks.map((n, i) => {
+    const v = ler(n)
+    return (v === 'X' ? 1 : v === 'E' ? (c.clksVistos?.[i] ?? 0) : v) as 0 | 1
+  })
   const ativo = seq.bordaDescida ? 0 : 1
   // sem leitura anterior não há borda (mesma regra dos flip-flops soltos)
   const bordas = niveis.map((v, i) => c.clksVistos !== undefined && c.clksVistos[i] !== v && v === ativo)
@@ -102,9 +106,10 @@ function passo(c: CircuitComponent, sim: SimResult): CircuitComponent {
     if (ler('en') === 1) novoQ = proximoEstado(tipo, q, { d: ler('d') })
   } else {
     const clk = ler('clk')
-    const agora = clk === 1 ? 1 : 0
-    // borda de subida: o clock estava em 0 e agora está em 1. Sem leitura anterior (flip-flop recém-posto ou
-    // arquivo antigo), só registra o nível: ligar um flip-flop com o clock já em 1 não é borda
+    // clock solto (X) ou em conflito (E) não é leitura: o próximo nível válido só é registrado, sem borda
+    const agora = clk === 1 || clk === 0 ? clk : undefined
+    // borda de subida: o clock estava em 0 e agora está em 1. Sem leitura anterior (flip-flop recém-posto, arquivo
+    // antigo ou clock solto), só registra o nível: ligar no clock um fio que já está em 1 não é borda
     if (agora === 1 && c.clkVisto === 0) {
       novoQ = proximoEstado(tipo, q, { d: ler('d'), j: ler('j'), k: ler('k'), t: ler('t'), s: ler('s'), r: ler('r') })
     }

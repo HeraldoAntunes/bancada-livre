@@ -4,8 +4,9 @@
 
 import { describe, expect, it } from 'vitest'
 import { EXAMPLES } from '../../examples'
-import { decodeDisplay, DIGIT_SEGMENTS } from '../display'
+import { decodeDisplay } from '../display'
 import { evalGate } from '../gates'
+import { SEGMENTOS_7448 } from '../ics'
 import { allInputPins, allOutputPins } from '../pins'
 import { simulate } from '../simulate'
 import { assentar } from '../sequencial'
@@ -113,12 +114,12 @@ describe('exemplos — com o contador automático', () => {
     }
   })
 
-  it('Contador no display com 7448: mostra 0 a 9 e apaga de 10 a 15', () => {
+  it('Contador no display com 7448: mostra 0 a 9, as formas do chip real de 10 a 14 e apaga no 15', () => {
     for (let v = 0; v < 16; v++) {
       const { comps, sim } = comContador('Contador no display com 7448', v)
       const d = comps.find((c) => c.type === 'DISPLAY')!
       const segs = decodeDisplay('raw', inputPins(d).map((p) => sim.pins.get(pinKey(d.id, p)) ?? 'X'))
-      const padrao = v <= 9 ? DIGIT_SEGMENTS[v] : '0000000'
+      const padrao = SEGMENTOS_7448[v]
       expect(segs.segments.map((s) => (s ? '1' : '0')).join(''), `contagem ${v}`).toBe(padrao)
     }
   })
@@ -258,11 +259,11 @@ describe('exemplos — nível CIs', () => {
     }
   })
 
-  it('Decodificador 7448 → Display: dígito 0–9, apagado em 10–15', () => {
+  it('Decodificador 7448 → Display: dígito 0–9, forma desconhecida (·) de 10 a 14 e apagado no 15', () => {
     const t = tableOf('Decodificador 7448 → Display')
     expect(t.rows).toHaveLength(16)
     for (let m = 0; m < 16; m++) {
-      const expected = m <= 9 ? m.toString() : '—'
+      const expected = m <= 9 ? m.toString() : m <= 14 ? '·' : '—'
       expect(t.rows[m].outputs[0], `valor ${m}`).toBe(expected)
     }
   })

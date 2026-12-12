@@ -6,17 +6,19 @@ message: "Se usar o Bancada Livre num trabalho, cite a versão usada como abaixo
 type: software
 title: "Bancada Livre: simulador didático de lógica digital"
 abstract: >-
-  Bancada web didática de lógica digital, livre e offline: o aluno monta circuitos com chaves, portas lógicas,
-  LEDs, displays de 7 segmentos e CIs da série 74xx com pinagem real, vê o sinal propagar e confere todos os
-  estados na tabela-verdade automática. Roda no navegador, num único arquivo HTML, sem instalação.
-version: "2.1.3"
-date-released: "2026-11-03"
+  Simulador didático e livre de lógica digital, que funciona sem internet: o aluno monta circuitos com chaves,
+  portas lógicas, CIs da série 74xx com pinagem real, flip-flops, LEDs e displays de 7 segmentos e vê o sinal propagar,
+  com tabela-verdade automática, expressão booleana, mapa de Karnaugh, linha do tempo e conferência por gabarito. Roda
+  no navegador, num único arquivo HTML, ou como programa do Windows com janela própria.
+version: "2.1.4"
+date-released: "2026-12-12"
 doi: "10.5281/zenodo.23696269"
 authors:
   - given-names: "Heraldo"
     family-names: "Antunes"
     orcid: "https://orcid.org/0000-0002-5495-0381"
 license: MIT
+repository-code: "https://github.com/HeraldoAntunes/bancada-livre"
 keywords:
   - "lógica digital"
   - "portas lógicas"

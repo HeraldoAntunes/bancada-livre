@@ -178,7 +178,10 @@ it.each([
   expect(useCircuit.getState().recuperacao!.map(c => c.origem)).toEqual(['Cópia do programa 2', 'Armazenamento do navegador'])
   await vi.advanceTimersByTimeAsync(401)
   expect(invoke).not.toHaveBeenCalled()
-  expect(setItem).not.toHaveBeenCalled()
+  // enquanto pergunta, nada é gravado no circuito; só a cópia recusada vai à parte (item 3 da 2.1.4)
+  const gravados = setItem.mock.calls.map(([k]) => String(k))
+  expect(gravados.filter(k => !k.startsWith('simulador-portas:autosave-recusado'))).toEqual([])
+  expect(gravados.length > 0).toBe(atual !== '')
 })
 it.each([null, 0, 'false'])('flag malformada %s não autoriza migração silenciosa', async (flag) => {
   ambiente(envelope('navegador', 10, 9000), legado('principal'), [], flag)

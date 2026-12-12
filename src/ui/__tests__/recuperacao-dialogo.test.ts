@@ -67,6 +67,29 @@ it('adiar fecha direto, sem a pergunta de gravação falha, e não escolhe nem g
   expect(useCircuit.getState().recuperacao).toHaveLength(2)
   retirar()
 })
+// auditoria de 05/11/2026 (item 4 da 2.1.4): no navegador, window.close() não fecha a aba que a pessoa abriu, e o botão
+// não fazia nada. No navegador, a janela manda fechar a aba e não mostra o botão.
+it('no navegador, não mostra "Fechar sem escolher" e manda fechar a aba', async () => {
+  const env = (tipos: string[]) => JSON.stringify({ version: 1,
+    components: tipos.map((type, i) => ({ id: `c${i}`, type, x: i * 40, y: 0 })), wires: [], salvamento: { hora: 9000, revisao: 3 } })
+  const data = new Map([['simulador-portas:autosave', env(['LED'])], ['simulador-portas:autosave-aba:x', env(['LED', 'SWITCH'])]])
+  vi.stubGlobal('localStorage', { getItem: (k: string) => data.get(k) ?? null, setItem: vi.fn(), removeItem: vi.fn(),
+    key: (i: number) => [...data.keys()][i] ?? null, get length() { return data.size } })
+  const close = vi.fn()
+  vi.stubGlobal('window', { setTimeout, clearTimeout, addEventListener: vi.fn(), close })
+  const ui = await import('../JanelaRecuperacao')
+  const { executar } = await import('../../comandos')
+  const retirar = ui.registrarComandosRecuperacao()
+  const html = renderToStaticMarkup(createElement(ui.JanelaRecuperacao))
+  expect(html).toContain('Encontrei duas versões')
+  expect(html).not.toContain('Fechar sem escolher')
+  expect(html).toContain('Se fechar a aba sem escolher')
+  const r = executar('recuperacao.adiar')
+  expect(r.ok).toBe(false)
+  expect(r.ok ? '' : r.erro).toMatch(/feche a aba/i)
+  expect(close).not.toHaveBeenCalled()
+  retirar()
+})
 it('datas inválidas ou indisponíveis são mostradas sem quebrar a janela', async () => {
   const { horaDaCopia, retirar } = await ambiente()
   expect(horaDaCopia(0)).toBe('Hora não disponível')

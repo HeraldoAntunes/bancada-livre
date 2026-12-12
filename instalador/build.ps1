@@ -102,7 +102,7 @@ Copy-Item dist\index.html "$semInternet\bancada-livre.html"
 @"
 Bancada Livre $versao - pacote para escola sem internet
 
-1. Abra o BancadaLivre.exe. Se este computador não tiver o WebView2 da Microsoft (que desenha a janela do
+1. Extraia este zip (botão direito > Extrair tudo) e abra o BancadaLivre.exe. Se este computador não tiver o WebView2 da Microsoft (que desenha a janela do
    simulador), o programa oferece instalar o que vem nesta pasta (MicrosoftEdgeWebView2RuntimeInstallerX64.exe,
    o instalador oficial da Microsoft, que não precisa de internet).
 2. Depois, responda Sim para instalar o Bancada Livre só para a sua conta (não pede senha de administrador),
@@ -131,6 +131,10 @@ $tauri = (Select-String -Path src-tauri\Cargo.lock -Pattern '^name = "tauri"$' -
 $linhas = Get-ChildItem pacote -File | Where-Object Name -ne 'SHA256SUMS.txt' | ForEach-Object {
   "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
 }
-$linhas += "# Bancada Livre $versao - Rust $rust - Tauri $tauri - gerado em $(Get-Date -Format 'yyyy-MM-dd') (PC do mantenedor)"
-$linhas | Set-Content pacote\SHA256SUMS.txt -Encoding ASCII
+# só as linhas de hash, com LF: assim `sha256sum -c SHA256SUMS.txt` funciona também no Linux e no macOS. As versões das
+# ferramentas vão para as notas da release (pacote\notas\ferramentas.txt).
+[IO.File]::WriteAllText((Join-Path $raiz 'pacote\SHA256SUMS.txt'), (($linhas -join "`n") + "`n"), (New-Object Text.ASCIIEncoding))
+"Bancada Livre $versao - Rust $rust - Tauri $tauri - gerado em $(Get-Date -Format 'yyyy-MM-dd') (PC do mantenedor)" |
+  Set-Content (New-Item -ItemType Directory -Force pacote\notas | Join-Path -ChildPath 'ferramentas.txt') -Encoding UTF8
+Get-Content pacote\notas\ferramentas.txt
 Get-Content pacote\SHA256SUMS.txt

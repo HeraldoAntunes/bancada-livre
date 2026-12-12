@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "padrao",
-  "description": "A janela do simulador só chama os comandos do próprio programa (salvar o circuito e abrir a página de versões)",
+  "description": "A janela do simulador chama só os 5 comandos do próprio programa (salvar_circuito, migrar_circuitos, ver_versao_nova, fechar e fechar_sem_gravar), além das permissões básicas do Tauri (core:default)",
   "windows": ["principal"],
   "permissions": ["core:default"]
 }

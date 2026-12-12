@@ -18,7 +18,8 @@ export function registrarComandosRecuperacao() {
       params: {}, executar: () => {
         // nada se perde ao adiar: fecha direto (fechar_sem_gravar faria o programa perguntar se fecha mesmo sem gravar)
         if (programa().__TAURI__) return programa().__TAURI__!.core.invoke('fechar')
-        window.close()
+        // no navegador, window.close() não fecha a aba que a pessoa abriu: só ela pode fechar
+        throw new Falha('No navegador, feche a aba para sair sem escolher. A pergunta volta na próxima abertura.')
       } }),
   ]
   return () => retirar.forEach(f => f())
@@ -38,12 +39,13 @@ export function JanelaRecuperacao() {
     janela.current?.querySelector<HTMLButtonElement>('button')?.focus()
   }, [copias])
   if (!copias) return null
+  const noPrograma = Boolean(programa().__TAURI__)
   const pergunta = `Encontrei ${copias.length === 2 ? 'duas' : copias.length} versões do seu circuito. Qual quer continuar?`
   return (
     <div className="modal-overlay">
       <div className="modal recuperacao" ref={janela} role="dialog" aria-modal="true"
         aria-labelledby="pergunta-recuperacao" onKeyDown={e => {
-          if (e.key === 'Escape') { e.preventDefault(); cmd('recuperacao.adiar') }
+          if (e.key === 'Escape' && noPrograma) { e.preventDefault(); cmd('recuperacao.adiar') }
           if (e.key !== 'Tab') return
           const botoes = janela.current?.querySelectorAll<HTMLButtonElement>('button')
           if (!botoes?.length) return
@@ -64,8 +66,14 @@ export function JanelaRecuperacao() {
             </li>
           ))}
         </ul>
-        <p>As outras versões continuam guardadas. Se fechar sem escolher, a pergunta volta na próxima abertura.</p>
-        <button onClick={() => cmd('recuperacao.adiar')}>Fechar sem escolher</button>
+        {noPrograma ? (
+          <>
+            <p>As outras versões continuam guardadas. Se fechar sem escolher, a pergunta volta na próxima abertura.</p>
+            <button onClick={() => cmd('recuperacao.adiar')}>Fechar sem escolher</button>
+          </>
+        ) : (
+          <p>As outras versões continuam guardadas. Se fechar a aba sem escolher, a pergunta volta na próxima abertura.</p>
+        )}
       </div>
     </div>
   )

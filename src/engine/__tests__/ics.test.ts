@@ -174,6 +174,26 @@ describe('simulação de CIs', () => {
     )
   })
 
+  it('7448: 0 a 15 iguais à tabela T2 da folha de dados (SDLS111): 6 e 9 sem cauda, 10 a 14 nas formas do chip, 15 apagado', () => {
+    // Texas Instruments SDLS111 (1974, rev. 1988), p. 4, '48/'LS48 function table (T2), saídas a..g
+    const T2 = ['1111110', '0110000', '1101101', '1111001', '0110011', '1011011', '0011111', '1110000', '1111111', '1110011',
+      '0001101', '0011001', '0100011', '1001011', '0001111', '0000000']
+    const segPins = [13, 12, 11, 10, 9, 15, 14]
+    for (let v = 0; v <= 15; v++) {
+      const lv = (b: number) => ((v >> b) & 1 ? 'hi' : 'lo')
+      const ws = [
+        wire('wp1', 'hi', 'out', 'ic', 'p16'),
+        wire('wp2', 'lo', 'out', 'ic', 'p8'),
+        wire('w1', lv(3), 'out', 'ic', 'p6'), // D
+        wire('w2', lv(2), 'out', 'ic', 'p2'), // C
+        wire('w3', lv(1), 'out', 'ic', 'p1'), // B
+        wire('w4', lv(0), 'out', 'ic', 'p7'), // A
+      ]
+      const r = simulate([comp('hi', 'LEVEL_HIGH'), comp('lo', 'LEVEL_LOW'), comp('ic', 'IC', { chip: '7448' })], ws)
+      expect(segPins.map((n) => r.pins.get(pinKey('ic', `p${n}`))).join(''), `valor ${v}`).toBe(T2[v])
+    }
+  })
+
   it('7448: LT/RBI/BI desconectados flutuam em 1 (operação normal); LT=0 acende tudo; BI=0 apaga', () => {
     const mk = (extra: Wire[]) => {
       const comps = [

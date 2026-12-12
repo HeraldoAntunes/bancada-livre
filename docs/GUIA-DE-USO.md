@@ -86,6 +86,14 @@ Como na protoboard, o chip só funciona com **VCC no nível 1 e GND no nível 0*
 do chip avisa, e as saídas ficam indefinidas. O botão **Guia** mostra a pinagem de cada chip, dicas de bancada e um
 exemplo pronto para abrir.
 
+Duas simplificações para saber antes da aula:
+
+- **7476:** muda na **descida** do clock, como o 74LS76. O 7476 padrão é mestre-escravo: guarda J e K com o clock em 1
+  e passa para a saída na descida. Nos exercícios comuns, o resultado é o mesmo.
+- **7448:** o pino 4 funciona só como entrada **BI** (em 0, apaga tudo). A saída **RBO**, que apaga zeros em cascata
+  entre vários displays, não é simulada. Como no chip real, o 6 e o 9 saem sem cauda, de 10 a 14 o display mostra
+  formas que não são algarismos, e no 15 apaga.
+
 ## 8. Linha do tempo
 
 O botão **Tempo** abre a linha do tempo: uma onda para cada clock, chave, flip-flop e LED do circuito. Cada coluna é

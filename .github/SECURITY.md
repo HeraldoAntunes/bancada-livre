@@ -1,6 +1,15 @@
 <!-- Bancada Livre · © 2026 Heraldo Antunes · SPDX-License-Identifier: MIT -->
 # Segurança e privacidade
 
+## O Windows avisou que protegeu o computador
+
+Isso aparece porque o programa é gratuito e não tem assinatura digital paga, não porque foi encontrado algum
+problema. Para abrir: clique em **Mais informações** e depois em **Executar assim mesmo**. Para conferir antes:
+
+1. Baixe só da [página de versões](https://github.com/HeraldoAntunes/bancada-livre/releases) deste repositório.
+2. Compare o SHA-256 do arquivo com o `SHA256SUMS.txt` da mesma versão (no PowerShell:
+   `Get-FileHash .\Instalar-BancadaLivre-<versão>.zip`).
+3. Se quiser, confira também a assinatura gratuita do Sigstore, como explicado abaixo.
 ## Como o Bancada Livre protege o computador e os dados
 
 - **Funciona offline.** O simulador é distribuído como HTML único para o navegador e, no Windows, em zips com uma
@@ -12,30 +21,15 @@
 - **Privacidade do componente da janela.** O WebView2 pode abrir conexões próprias com a Microsoft, mesmo com as
   restrições configuradas pelo programa. Não há garantia de ausência total de tráfego. O botão de verificar versão
   abre a página do projeto no navegador somente quando acionado.
-- **Arquivos de circuito validados.** O circuito tem teto de 2 milhões de caracteres, tanto na abertura manual
-  quanto na recuperação automática. O envelope opcional `salvamento: { hora, revisao }` tem tolerância de até 128
-  caracteres adicionais. Antes de interpretar JSON, a página recusa texto acima de 2.000.128 caracteres e texto acima
-  de 2 milhões sem a chave de salvamento. Depois de interpretar, desconta só o tamanho compacto dos metadados
-  serializados: esse acréscimo deve caber nos 128 e o restante deve continuar dentro de 2 milhões.
-  Hora e revisão precisam ser inteiros seguros não negativos. Essa tolerância não amplia o espaço das peças e fios.
-  A página confere tipos, pinos, fios, ids únicos entre peças e fios, sem `:`, e coordenadas finitas de até 1.000.000
-  em módulo. Uma revisão só entra na seleção e no contador após validar o circuito inteiro.
-  Se algo estiver errado, a abertura manual mostra aviso sem mexer na bancada. Os textos do arquivo aparecem sempre
-  como texto, nunca como código.
-- **Salvamento local.** No navegador, o circuito fica no localStorage. No Windows, também há o arquivo
-  `%LOCALAPPDATA%\Bancada Livre\circuito.json` e uma reserva `circuito-anterior.json`. Circuito, hora e revisão do
-  autosave são gravados num envelope único; formatos antigos continuam sendo lidos. Entre envelopes válidos,
-  vence a maior revisão, depois a hora do envelope. Se houver legado divergente, a pessoa escolhe a versão; fechar
-  sem escolher não substitui as fontes. Falha no armazenamento do navegador não impede tentar as cópias nativas.
-  Na migração, originais devem ser arquivados antes de converter fontes ativas. No navegador ficam em
-  `simulador-portas:copias-recuperadas`, sem participar da seleção automática. O reinício de revisão saturada também
-  exige preservar os originais. No Windows, o programa faz isso pelo comando `migrar_circuitos`, conforme
-  [o contrato de arquitetura](../docs/ARQUITETURA.md#migração-e-ponte-nativa): os originais vão para
-  `%LOCALAPPDATA%\Bancada Livre\copias-preservadas` antes de converter as cópias ativas, e o registro do reinício fica
-  na mesma pasta. Sem confirmação explícita do programa, essa gravação é bloqueada e o aviso permanece.
-  Uma cópia recusada é preservada à parte quando possível.
-  Salve também um `.json` para guardar ou entregar: queda de energia e encerramento forçado podem perder alterações
-  ainda não gravadas. As preferências e o perfil da janela também ficam no computador.
+- **Arquivos de circuito validados.** Antes de abrir um circuito, a página confere o tamanho (teto de 2 milhões de
+  caracteres), os tipos, os pinos, os fios e as posições, e recusa o que estiver fora disso sem mexer na bancada; os
+  textos do arquivo aparecem sempre como texto, nunca como código. Detalhes em
+  [ARQUITETURA.md](../docs/ARQUITETURA.md#arquivo-de-circuito-json).
+- **Salvamento local.** O circuito fica só no computador: no navegador, no localStorage; no Windows, também em
+  %LOCALAPPDATA%\Bancada Livre\circuito.json, com uma reserva. Cópias divergentes viram uma pergunta, e cópias
+  recusadas são guardadas à parte, nunca apagadas. Salve também um .json para guardar ou entregar: queda de energia
+  e encerramento forçado podem perder alterações ainda não gravadas. Detalhes em
+  [ARQUITETURA.md](../docs/ARQUITETURA.md#salvamento-automático-e-recuperação).
 - **CSV conferível.** A exportação protege os prefixos de fórmula `=`, `+`, `-` e `@` com apóstrofo; o leitor do
   gabarito restaura os nomes para comparação. Essa proteção não torna seguro outro conteúdo aberto numa planilha.
 - **Arquivo conferível.**
@@ -44,8 +38,8 @@
     `assinar-release.yml` deste repositório. Ela confirma que o arquivo é o mesmo publicado na release. Para conferir
     (com o [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)):
     `cosign verify-blob --bundle <arquivo>.sigstore.json --certificate-identity-regexp "^https://github.com/HeraldoAntunes/bancada-livre/.github/workflows/assinar-release.yml@" --certificate-oidc-issuer https://token.actions.githubusercontent.com <arquivo>`
-  - A release também traz um atestado de origem (SLSA), `bancada-livre-<versão>.intoto.jsonl`, que liga cada
-    anexo ao workflow que o publicou. Com o [GitHub CLI](https://cli.github.com/), basta:
+  - A release também traz um atestado de origem (SLSA), `bancada-livre-v<versão>.intoto.jsonl`: um só por release,
+    cobrindo todos os anexos, que liga cada um ao workflow que o publicou. Com o [GitHub CLI](https://cli.github.com/), basta:
     `gh attestation verify <arquivo> --repo HeraldoAntunes/bancada-livre`
 
 ## Versões com suporte

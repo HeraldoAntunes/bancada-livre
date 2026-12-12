@@ -134,9 +134,14 @@ export function GuideDialog({ initial, onClose }: { initial: ChipId; onClose: ()
                     Controles (podem ficar <em>desconectados</em>: entrada TTL solta flutua em 1,
                     como no chip real): <strong>LT(3)</strong> em 0 acende tudo (teste de lâmpada);{' '}
                     <strong>BI(4)</strong> em 0 apaga tudo; <strong>RBI(5)</strong> em 0 apaga o
-                    zero.
+                    zero. O pino 4 funciona só como entrada BI: a saída RBO, que apaga zeros em cascata entre
+                    displays, não é simulada.
                   </li>
-                  <li>Valores de 10 a 15: display apagado (o chip real mostra padrões parciais).</li>
+                  <li>O 6 e o 9 saem sem cauda (o 6 sem o segmento a, o 9 sem o d), como no chip real.</li>
+                  <li>
+                    Valores de 10 a 14: o display mostra as formas estranhas do chip real (não são algarismos, e a
+                    tabela-verdade marca com ·). No 15, apaga.
+                  </li>
                   <li>
                     <Icon name="alerta" size={14} /> <strong>7447 × 7448</strong>: o 7447 é o gêmeo de saídas ativas em nível{' '}
                     <em>baixo</em>, para display de <em>anodo comum</em>; o 7448 (este) tem saídas
@@ -237,6 +242,10 @@ export function GuideDialog({ initial, onClose }: { initial: ChipId; onClose: ()
                   <li>
                     <Icon name="alerta" size={14} /> Este chip muda na <strong>descida</strong> do clock (de 1 para 0),
                     não na subida. Por isso, ligando o 1Q no clock do segundo, a contagem sobe.
+                  </li>
+                  <li>
+                    Simplificação: aqui ele funciona como o 74LS76, só na descida. O 7476 padrão é mestre-escravo e lê J
+                    e K enquanto o clock está em 1; nos exercícios comuns, o resultado é o mesmo.
                   </li>
                   <li>
                     <Icon name="alerta" size={14} /> A alimentação fica no meio: <strong>VCC no pino 5</strong> e{' '}

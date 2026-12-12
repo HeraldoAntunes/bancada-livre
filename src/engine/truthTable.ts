@@ -2,11 +2,11 @@
 // Geração de tabelas-verdade.
 
 import { decodeDisplay, DIGIT_SEGMENTS } from './display'
+import { SEGMENTOS_7448 } from './ics'
 import { evalGate } from './gates'
 import { simulate } from './simulate'
 import { allOutputPins } from './pins'
 import {
-  inputCount,
   inputPins,
   pinKey,
   type CircuitComponent,
@@ -140,7 +140,11 @@ function displayCell(c: CircuitComponent, sim: ReturnType<typeof simulate>): str
     // modo bruto: reconhece o dígito pelo padrão de segmentos (ex.: saída do 7448)
     const pattern = d.segments.map((s) => (s ? '1' : '0')).join('')
     if (pattern === '0000000') return '—'
-    const idx = DIGIT_SEGMENTS.indexOf(pattern)
+    // o 6 e o 9 do 7448 saem sem cauda. A tabela do 7448 vem primeiro: o 6 dele tem a forma do "b" do hexadecimal,
+    // e no modo bruto quem acende os segmentos costuma ser o 7448
+    // (só de 0 a 9: as formas de 10 a 14 não são algarismos e saem como '·', como qualquer forma desconhecida)
+    let idx = SEGMENTOS_7448.slice(0, 10).indexOf(pattern)
+    if (idx < 0) idx = DIGIT_SEGMENTS.indexOf(pattern)
     return idx >= 0 ? idx.toString(16).toUpperCase() : '·'
   }
   if (d.floating) return 'X'
@@ -177,9 +181,4 @@ export function circuitTruthTable(
     })
   }
   return { inputs, outputs, rows, tooBig: false }
-}
-
-/** Nº de entradas efetivo de um componente de porta (para a tabela da porta). */
-export function gateArity(c: CircuitComponent): number {
-  return inputCount(c)
 }

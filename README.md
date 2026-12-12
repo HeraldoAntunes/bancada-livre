@@ -37,13 +37,13 @@ tabela-verdade e a expressão booleana do circuito inteiro. Livre, gratuito e se
 
 ## Qual arquivo baixar?
 
-Versão atual: **2.1.3**
+Versão atual: **2.1.4**
 
 | Para quê | Baixar |
 |---|---|
-| **Windows: instalar ou usar sem instalar** (extraia o zip e abra o `BancadaLivre.exe`) | [**Instalar-BancadaLivre-2.1.3.zip**](https://github.com/HeraldoAntunes/bancada-livre/releases/download/v2.1.3/Instalar-BancadaLivre-2.1.3.zip) |
-| Windows de escola sem internet (traz o WebView2 da Microsoft) | [BancadaLivre-2.1.3-sem-internet.zip](https://github.com/HeraldoAntunes/bancada-livre/releases/download/v2.1.3/BancadaLivre-2.1.3-sem-internet.zip) |
-| Qualquer sistema, sem instalar nada: abre no navegador | [BancadaLivre-2.1.3.html](https://github.com/HeraldoAntunes/bancada-livre/releases/download/v2.1.3/BancadaLivre-2.1.3.html) |
+| **Windows: instalar ou usar sem instalar** (extraia o zip e abra o `BancadaLivre.exe`) | [**Instalar-BancadaLivre-2.1.4.zip**](https://github.com/HeraldoAntunes/bancada-livre/releases/download/v2.1.4/Instalar-BancadaLivre-2.1.4.zip) |
+| Windows de escola sem internet (traz o WebView2 da Microsoft) | [BancadaLivre-2.1.4-sem-internet.zip](https://github.com/HeraldoAntunes/bancada-livre/releases/download/v2.1.4/BancadaLivre-2.1.4-sem-internet.zip) |
+| Qualquer sistema, sem instalar nada: abre no navegador | [BancadaLivre-2.1.4.html](https://github.com/HeraldoAntunes/bancada-livre/releases/download/v2.1.4/BancadaLivre-2.1.4.html) |
 
 Se o Windows avisar "o Windows protegeu o computador", clique em **Mais informações → Executar assim mesmo** (o
 programa é gratuito e não tem assinatura paga). Versões anteriores e a conferência dos arquivos ficam na
@@ -51,8 +51,7 @@ programa é gratuito e não tem assinatura paga). Versões anteriores e a confer
 
 - **Grátis e livre:** licença [MIT](LICENSE). Use, copie e distribua à vontade, inclusive em escolas e redes de ensino.
 - **Sem internet, sem conta, sem anúncios:** os circuitos ficam só no seu computador.
-- **Versão atual:** a da página de [Releases](https://github.com/HeraldoAntunes/bancada-livre/releases/latest); o que
-  mudou em cada versão está nas [novidades](CHANGELOG.md).
+- **Novidades:** o que mudou em cada versão está no [CHANGELOG](CHANGELOG.md).
 
 > **Aviso:** projeto independente e voluntário, fornecido "no estado em que se encontra", **sem garantia de qualquer
 > tipo**. As marcas citadas pertencem aos seus donos; o Bancada Livre é um projeto independente, sem vínculo com elas.
@@ -64,7 +63,7 @@ programa é gratuito e não tem assinatura paga). Versões anteriores e a confer
 
    | Arquivo | Para quem |
    |---|---|
-   | **`Instalar-BancadaLivre-x.y.z.zip`** ⭐ | **quase todo mundo no Windows.** Extraia o zip (botão direito, **Extrair tudo**), abra o `BancadaLivre.exe` com dois cliques e responda **Sim** para instalar: ele cria os atalhos no menu Iniciar e na Área de Trabalho, abre numa janela própria e não pede senha de administrador. Responda **Não** para só usar agora, sem instalar (serve para pendrive). Para atualizar, baixe o novo e abra do mesmo jeito; os circuitos salvos ficam |
+   | **`Instalar-BancadaLivre-x.y.z.zip`** ⭐ | **quase todo mundo no Windows.** Extraia o zip (botão direito, **Extrair tudo**), abra o `BancadaLivre.exe` com dois cliques e responda **Sim** para instalar: ele cria os atalhos no menu Iniciar e na Área de Trabalho, abre numa janela própria e não pede senha de administrador. Responda **Não** para só usar agora, sem instalar (serve para pendrive). Para atualizar, baixe o novo e abra do mesmo jeito; os circuitos salvos continuam lá. |
    | `BancadaLivre-x.y.z-sem-internet.zip` | escola sem internet num Windows sem o WebView2 da Microsoft (que desenha a janela): extraia o zip e abra `BancadaLivre.exe`; ele oferece instalar o WebView2 que vem junto |
    | `BancadaLivre-x.y.z.html` | qualquer sistema: abra com dois cliques no navegador. É um arquivo só, que dá para pôr no Moodle ou mandar por e-mail |
    | Código-fonte | só para quem vai estudar ou modificar o programa |
@@ -115,10 +114,10 @@ certutil -hashfile Instalar-BancadaLivre-x.y.z.zip SHA256
   navegador usar o simulador sem clicar (ver [Para quem desenvolve](#para-quem-desenvolve)).
 
 ## Sistemas
-| | Windows 11 | Linux | macOS |
+| | Windows 10 e 11 | Linux | macOS |
 |---|---|---|---|
 | Instalador, atalho e janela própria | ✅ | não (use o HTML) | não (use o HTML) |
-| Arquivo HTML no navegador | ✅ testado no Microsoft Edge | ⚠️ deve funcionar, não testado | ⚠️ deve funcionar, não testado |
+| Arquivo HTML no navegador | ✅ testado no Microsoft Edge | ✅ conferido com Chromium e Firefox por testes automáticos | ⚠️ deve funcionar, não testado |
 
 O programa instalado tem janela própria, desenhada pelo **WebView2** da Microsoft, que já vem no Windows 10 e 11
 (se faltar, o zip "sem internet" traz o instalador oficial dele). Não depende do navegador do dia a dia. O arquivo HTML funciona em navegadores atuais (Chrome, Edge, Firefox,
@@ -152,7 +151,7 @@ use **Salvar**, que baixa um arquivo `.json`; **Abrir** carrega de volta.
 **Posso pôr no Moodle ou mandar para os alunos?** Pode. O `BancadaLivre-x.y.z.html` é o simulador inteiro num arquivo
 só: o aluno abre com dois cliques, sem instalar nada.
 
-**O antivírus reclamou. É seguro?** Os arquivos passam pelo Microsoft Defender antes de cada publicação, e você pode
+**O antivírus reclamou. É seguro?** Os arquivos passam pelo VirusTotal (dezenas de antivírus) antes de cada publicação, e você pode
 conferir o SHA-256 e a assinatura digital gratuita do Sigstore (o `.sigstore.json`, que mostra que o arquivo saiu
 deste repositório pelo GitHub). Alertas de "editor desconhecido" acontecem porque não há assinatura
 digital paga. Veja [SECURITY.md](.github/SECURITY.md).
@@ -226,7 +225,7 @@ programa continua livre, sob a licença MIT.
 
 ## Como foi feito
 
-O Bancada Livre foi criado e dirigido por **Heraldo Antunes**, para as suas aulas. Foi feito com apoio de
+O Bancada Livre foi criado e dirigido por **Heraldo Antunes**, por conta própria, para uso no ensino. Foi feito com apoio de
 **inteligência artificial** (Claude, da Anthropic, pelo Claude Code, e Codex, da OpenAI), usada como ferramenta:
 a ideia, os requisitos, as decisões de didática, a revisão e a aprovação de cada versão são do autor. Os commits
 registram a assistência por IA; a janela **Sobre**, aberta pelo número da versão, também informa esse uso.

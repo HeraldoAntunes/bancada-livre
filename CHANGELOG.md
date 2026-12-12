@@ -9,19 +9,44 @@ desenvolvimento, antes da primeira publicação.
 
 ## [Não publicado]
 
+## [2.1.4] - 2026-12-12
+
+### Corrigido
+- **7448:** segue a tabela da folha de dados do chip. O 6 e o 9 saem sem cauda (o 6 sem o segmento a, o 9 sem o d),
+  e de 10 a 14 o display mostra as formas que o chip real mostra, em vez de apagar; no 15, apaga. A tabela-verdade com o
+  display em modo bruto reconhece o 6 e o 9 e marca com `·` as formas de 10 a 14, que não são algarismos. O exemplo
+  "Contador no display com 7448" ganhou um texto que avisa disso.
+- **Clock solto:** ligar no clock de um flip-flop um fio que já estava em 1 disparava uma borda. Agora o clock sem fio
+  não conta como leitura, e o primeiro nível só é registrado. Nos CIs sequenciais, o clock solto conta como 1, como
+  as outras entradas TTL do programa.
+- **Recuperação:** a cópia recusada do salvamento automático fica guardada também quando o programa abre direto na
+  pergunta de qual versão continuar, e as cópias recusadas de aberturas diferentes não se apagam mais (ficam numa
+  lista). Ao fechar a página logo depois de uma gravação que falhou, o Bancada Livre tenta gravar de novo.
+- **Navegador:** na pergunta de recuperação, o botão "Fechar sem escolher" não fazia nada (o navegador não deixa a
+  página fechar a aba). Agora a janela diz para fechar a aba.
+
+### Mudou
+- A janela **Sobre** mostra o registro no INPI (BR 51 2026 010253-7) e cita as bibliotecas Rust do programa do Windows.
+- O SHA256SUMS.txt tem só as linhas de hash, com quebra de linha LF: sha256sum -c funciona também no Linux e no
+  macOS. As versões das ferramentas vão para as notas da versão.
+- O Guia explica duas simplificações: o 7476 muda na descida do clock, como o 74LS76, e o pino 4 do 7448 é só a
+  entrada BI (a saída RBO não é simulada).
+- README, SECURITY, CONTRIBUTING, CITATION e o LEIA-ME do zip sem internet revistos. O SECURITY começa pelo aviso
+  "o Windows protegeu o computador".
+
 ## [2.1.3] - 2026-11-03
 
 ### Corrigido
 - Duas abas do navegador abertas com o mesmo circuito: a segunda gravava por cima do que a primeira tinha
   guardado, e ao reabrir só sobrava o trabalho dela, sem aviso. Agora a aba que encontra a cópia automática
-  mudada por outra não a sobrescreve: guarda as próprias mudanças à parte e avisa na barra. Ao reabrir, a
-  Bancada pergunta qual versão continuar.
+  mudada por outra não a sobrescreve: guarda as próprias mudanças à parte e avisa na barra. Ao reabrir, o
+  Bancada Livre pergunta qual versão continuar.
 - Um componente posto ou movido por comando além de 1 milhão de pixels da origem dava certo, mas o circuito
   salvo era recusado ao abrir. Os comandos agora recusam essa posição, e a bancada nunca passa desse limite.
-- Duas peças com o mesmo nome davam colunas repetidas na tabela-verdade, e o gabarito recusava o CSV que a
-  própria Bancada tinha exportado. A repetição agora aparece como `A_2` na tabela, no CSV e no mapa de Karnaugh.
+- Duas peças com o mesmo nome davam colunas repetidas na tabela-verdade, e o gabarito recusava o CSV que
+  o próprio Bancada Livre tinha exportado. A repetição agora aparece como `A_2` na tabela, no CSV e no mapa de Karnaugh.
 - O PNG de um circuito muito largo não saía no Firefox, sem aviso. A imagem agora diminui para caber no limite
-  do navegador, e, se mesmo assim não sair, a Bancada avisa e sugere o SVG.
+  do navegador, e, se mesmo assim não sair, o Bancada Livre avisa e sugere o SVG.
 
 ### Manutenção e testes
 - Os testes Rust do programa compilam fora do Windows: o Tauri ganha o ícone em PNG, e os testes de instalação,
@@ -87,7 +112,7 @@ desenvolvimento, antes da primeira publicação.
   data do arquivo podia fazer abrir uma cópia mais velha.
 - Na imagem exportada (PNG e SVG), os botões do CLOCK saíam como dois quadrados pretos.
 - No CSV da tabela-verdade, o nome de uma chave começado por `=`, `+`, `-` ou `@` podia virar fórmula na planilha. Agora
-  sai com um apóstrofo na frente, e o Bancada lê de volta sem ele. Nomes com espaço no começo ou no fim também voltam
+  sai com um apóstrofo na frente, e o Bancada Livre lê de volta sem ele. Nomes com espaço no começo ou no fim também voltam
   iguais.
 - Abrir um circuito e, antes de ele terminar de carregar, escolher outro ou mexer no circuito podia trocar o que estava
   na bancada pelo arquivo antigo.
@@ -295,7 +320,7 @@ que não chegou a sair.
 - Em telas de 1366 px (notebook e projetor), a barra superior saía da tela e escondia os botões de limpar e da
   versão. Agora cabe numa linha; em telas mais estreitas, passa para duas linhas sem esconder nada.
 
-## [0.7.0] - 2026-07-23 · "7448 e display"
+## 0.7.0 - 2026-07-23 · "7448 e display"
 
 ### Adicionado
 - **Decodificador 7448** (BCD para 7 segmentos), com a pinagem real de 16 pinos: a montagem clássica de fim de
@@ -306,7 +331,7 @@ que não chegou a sair.
 - A tabela-verdade mostra o dígito que o display está formando também quando ele é ligado segmento a segmento.
 - **Texto livre** na bancada, para anotar o circuito (aba ENTRADAS, item TEXTO).
 
-## [0.6.0] - 2026-07-23 · "CIs didáticos"
+## 0.6.0 - 2026-07-23 · "CIs didáticos"
 
 ### Adicionado
 - **CIs da série 74xx**: 7400, 7402, 7404, 7408, 7432 e 7486, com a pinagem real de 14 pinos (chanfro, ponto do
@@ -321,7 +346,7 @@ que não chegou a sair.
   7486 e 7408.
 - Janela **Sobre**, aberta pelo número da versão: autoria, licença, tecnologias e o uso de IA no desenvolvimento.
 
-## [0.5.0] - 2026-07-23 · "Pacote sala de aula"
+## 0.5.0 - 2026-07-23 · "Pacote sala de aula"
 
 ### Adicionado
 - **18 circuitos de exemplo em três níveis**, com o menu agrupado: Básico (as 7 portas sozinhas), Intermediário
@@ -336,7 +361,7 @@ que não chegou a sair.
   internet. Dá para levar no pendrive, pôr no Moodle ou mandar por e-mail.
 - Licença MIT e esta lista de mudanças.
 
-## [0.4.0] - 2026-07-21
+## 0.4.0 - 2026-07-21
 
 ### Adicionado
 - **Modo passo a passo**: o sinal avança uma porta de cada vez, com destaque do nível atual e controles no rodapé.
@@ -351,7 +376,7 @@ que não chegou a sair.
 - Soltar o mouse fora da janela deixava o botão ou o arrasto presos; o PUSH BUTTON ficava travado pela tabela.
 - O PNG exportado saía sem o desenho dos pinos; rótulos automáticos se repetiam depois de apagar componentes.
 
-## [0.3.0] - 2026-07-21
+## 0.3.0 - 2026-07-21
 
 ### Adicionado
 - **CLOCK** de 0,5 a 10 Hz, com rodar, pausar e avançar um passo. A frequência se mantém mesmo com a aba em
@@ -361,13 +386,13 @@ que não chegou a sair.
 - 6 exemplos prontos na barra superior.
 - Exportar a bancada em **PNG** e a tabela-verdade em **CSV**.
 
-## [0.2.0] - 2026-07-21
+## 0.2.0 - 2026-07-21
 
 ### Adicionado
 - **Display de 7 segmentos** nos modos BCD (0 a 9), hexadecimal (0 a F) e segmento a segmento (a a g), com pinos de
   peso 8, 4, 2 e 1 e coluna do dígito na tabela-verdade.
 
-## [0.1.0] - 2026-07-21
+## 0.1.0 - 2026-07-21
 
 ### Adicionado
 - Primeira versão: simulação com os estados 0, 1, X (indefinido) e E (erro), que acusa laço e conflito, e
@@ -375,3 +400,17 @@ que não chegou a sair.
 - Bancada com arrastar e soltar, fios curvos que mostram o estado pela cor e pela espessura, paleta em abas
   (ENTRADAS, PORTAS e SAÍDAS) e salvar e abrir circuitos.
 - As 7 portas no símbolo ANSI (de 2 a 8 entradas), chave (SWITCH), NÍVEL ALTO, NÍVEL BAIXO, PUSH BUTTON e LED.
+
+[Não publicado]: https://github.com/HeraldoAntunes/bancada-livre/compare/v2.1.4...HEAD
+[2.1.4]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.1.4
+[2.1.3]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.1.3
+[2.1.2]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.1.2
+[2.1.1]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.1.1
+[2.1.0]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.1.0
+[2.0.3]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.0.3
+[2.0.2]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.0.2
+[2.0.1]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.0.1
+[2.0.0]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.0.0
+[1.0.2]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v1.0.2
+[1.0.1]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v1.0.1
+[1.0.0]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v1.0.0
