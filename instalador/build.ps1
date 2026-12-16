@@ -22,6 +22,8 @@ npm run lint | Out-Host; if ($LASTEXITCODE) { throw 'o linter acusou problemas' 
 & (Join-Path $PSScriptRoot 'licencas-rust.ps1') | Out-Host; if ($LASTEXITCODE) { throw 'THIRD-PARTY-NOTICES desatualizado' }
 npm test | Out-Host; if ($LASTEXITCODE) { throw 'os testes falharam' }
 npm run build | Out-Host; if ($LASTEXITCODE) { throw 'o build do HTML falhou' }
+# o HTML do programa: o mesmo, com a CSP liberando só o IPC do Tauri (M-02 da auditoria da 2.2.0-rc.1)
+npm run build:programa | Out-Host; if ($LASTEXITCODE) { throw 'o build do HTML do programa falhou' }
 
 # 2) o programa: o mesmo HTML embutido numa janela própria (WebView2); testes do salvamento em arquivo antes
 # os caminhos desta máquina (pasta do usuário e do projeto) não entram no exe: o Rust guarda nos textos de erro o
@@ -56,6 +58,11 @@ foreach ($pessoal in @($env:USERPROFILE, $raiz, "$env:USERNAME\.cargo")) {
 $exever = (Get-Item $exe).VersionInfo.ProductVersion
 if ($exever -ne $versao) { throw "o BancadaLivre.exe saiu com a versão $exever, e o package.json está na $versao" }
 
+# trava: o pacote\ é saída de montagem e a limpeza abaixo apaga o que estiver nele. Arquivo rastreado pelo Git aqui
+# dentro seria apagado (aconteceu em 10/12/2026 com as notas da 2.1.2, que agora ficam em docs\notas\): a montagem para.
+$rastreados = @(git ls-files pacote | Where-Object { $_ -notmatch '^pacote/(para-virustotal|para-auditoria)/' })
+if ($LASTEXITCODE) { throw 'não foi possível listar os arquivos do Git em pacote\' }
+if ($rastreados.Count) { throw "arquivo do Git dentro de pacote\ (a limpeza o apagaria): $($rastreados -join ', ')" }
 # limpa o pacote anterior, menos as pastas dos arquivos separados para o VirusTotal e para a auditoria
 Get-ChildItem pacote -ErrorAction SilentlyContinue | Where-Object Name -notin 'para-virustotal', 'para-auditoria' | Remove-Item -Recurse -Force
 New-Item -ItemType Directory -Force pacote\work | Out-Null

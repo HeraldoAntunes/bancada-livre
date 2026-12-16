@@ -2,11 +2,17 @@
 # Programa do Windows: janela própria (Tauri 2 com o WebView2) com o simulador embutido. Sem rede.
 [package]
 name = "bancada-livre"
-version = "2.1.4"
+version = "2.2.0"
 description = "Bancada Livre: simulador didático de lógica digital"
 authors = ["Heraldo Antunes"]
 edition = "2021"
 license = "MIT"
+
+# Nomes no VERSIONINFO do exe, como num programa comum do Windows (o tauri-winres lê esta seção; sem ela, o
+# InternalName sai vazio e o OriginalFilename não aparece)
+[package.metadata.tauri-winres]
+OriginalFilename = "BancadaLivre.exe"
+InternalName = "BancadaLivre"
 
 [[bin]]
 name = "BancadaLivre"

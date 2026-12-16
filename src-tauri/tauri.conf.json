@@ -3,11 +3,23 @@
   "productName": "Bancada Livre",
   "version": "../package.json",
   "identifier": "br.bancadalivre.simulador",
-  "build": { "frontendDist": "../dist" },
+  "build": { "frontendDist": "../dist-programa" },
   "app": {
     "withGlobalTauri": true,
     "windows": [],
-    "security": { "csp": null }
+    "security": {
+      "csp": {
+        "default-src": "'none'",
+        "script-src": "'self'",
+        "style-src": "'unsafe-inline'",
+        "img-src": "data: blob:",
+        "connect-src": "ipc: http://ipc.localhost",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'"
+      },
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
   },
   "bundle": { "active": false, "icon": ["../instalador/bancada-livre.ico"], "copyright": "Copyright (c) 2026 Heraldo Antunes - Licença MIT" }
 }

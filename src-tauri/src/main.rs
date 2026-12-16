@@ -5,11 +5,13 @@
 // instalar (instalacao.rs).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod abertura;
 mod instalacao;
 mod salvamento;
 mod sistema;
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -57,23 +59,34 @@ fn migrar_circuitos(texto: String, copias: Vec<serde_json::Value>, reiniciar_rev
     Ok(serde_json::json!({ "ok": true }))
 }
 
+/// A página chama quando pintou pela primeira vez: a tela de abertura pode sair (abertura.rs).
+#[tauri::command]
+fn abertura_pronta() {
+    abertura::pagina_pronta();
+}
+
 #[tauri::command]
 fn ver_versao_nova() {
     sistema::abrir_pagina_versoes();
 }
 
-/// A página chama depois de gravar o circuito pendente (ver `ao_fechar`).
+/// A página chama depois de gravar o circuito pendente (ver `ao_fechar`), com o número da tentativa de fechar. Resposta
+/// de uma tentativa que já não vale (a pessoa disse Não, ou houve outro X depois) é ignorada (A-01 da auditoria da
+/// 2.2.0-rc.1). Sem número, é o fechamento pedido pela própria página (adiar a recuperação): fecha.
 #[tauri::command]
-fn fechar(janela: WebviewWindow) {
-    RESPONDEU.store(true, Ordering::SeqCst);
-    let _ = janela.destroy();
+fn fechar(janela: WebviewWindow, tentativa: Option<u64>) {
+    if tentativa.is_none_or(|t| FECHAMENTO.responder(t)) {
+        let _ = janela.destroy();
+    }
 }
 
-/// A página chama quando não conseguiu gravar o circuito: a pessoa decide se fecha assim mesmo.
+/// A página chama quando não conseguiu gravar o circuito: a pessoa decide se fecha assim mesmo. Resposta de tentativa
+/// que já não vale é ignorada, como em `fechar`.
 #[tauri::command]
-fn fechar_sem_gravar(janela: WebviewWindow) {
-    RESPONDEU.store(true, Ordering::SeqCst);
-    fechar_se_a_pessoa_quiser(NAO_GRAVOU, perguntar_se_fecha, || { let _ = janela.destroy(); });
+fn fechar_sem_gravar(janela: WebviewWindow, tentativa: u64) {
+    if FECHAMENTO.responder(tentativa) {
+        fechar_se_a_pessoa_quiser(&FECHAMENTO, NAO_GRAVOU, perguntar_se_fecha, || { let _ = janela.destroy(); });
+    }
 }
 
 const NAO_GRAVOU: &str = "O circuito não pôde ser gravado agora, e a última mudança pode se perder se o Bancada Livre \
@@ -89,11 +102,12 @@ fn perguntar_se_fecha(texto: &str) -> bool {
 
 /// Sem a página confirmar que gravou, a janela só fecha se a pessoa disser Sim; com Não, ela fica aberta e um novo X
 /// volta a ser atendido. Nunca destrói a janela sem perguntar (auditoria de 30/10/2026, BL-NR-02).
-fn fechar_se_a_pessoa_quiser(texto: &str, perguntar: impl FnOnce(&str) -> bool, destruir: impl FnOnce()) {
+fn fechar_se_a_pessoa_quiser(fechamento: &Fechamento, texto: &str, perguntar: impl FnOnce(&str) -> bool,
+    destruir: impl FnOnce()) {
     if perguntar(texto) {
         destruir();
     } else {
-        FECHANDO.store(false, Ordering::SeqCst);
+        fechamento.cancelar();
     }
 }
 
@@ -101,35 +115,91 @@ fn fechar_se_a_pessoa_quiser(texto: &str, perguntar: impl FnOnce(&str) -> bool, 
 // e ela responde chamando `fechar` (gravou) ou `fechar_sem_gravar` (não conseguiu: a pessoa decide). Se a página não
 // responder em PRAZO_PARA_FECHAR, o programa avisa que a gravação está demorando e a pessoa decide. Mais cliques no X,
 // enquanto isso, são ignorados (antes, o segundo clique fechava na hora e a gravação se perdia).
-static FECHANDO: AtomicBool = AtomicBool::new(false);
-static RESPONDEU: AtomicBool = AtomicBool::new(false);
+// Cada X que começa a fechar ganha um número, e a página responde com ele: depois de um Não, ou de um X novo, a resposta
+// atrasada da tentativa anterior não fecha a janela nem volta a perguntar (A-01 da auditoria da 2.2.0-rc.1).
+struct Fechamento(Mutex<EstadoDoFechamento>);
+
+/// Conferir e marcar acontecem juntos, sob a mesma trava, que é solta antes de qualquer pergunta: uma rotina atrasada
+/// não volta a marca de uma tentativa antiga (N-01 da auditoria da 2.2.0-rc.2).
+struct EstadoDoFechamento {
+    /// Há uma tentativa de fechar esperando a página ou a pessoa.
+    fechando: bool,
+    /// Número da tentativa mais recente.
+    tentativa: u64,
+    /// Número da última tentativa que a página respondeu.
+    respondida: u64,
+}
+
+impl EstadoDoFechamento {
+    fn vale(&self, t: u64) -> bool { self.fechando && self.tentativa == t && self.respondida != t }
+}
+
+impl Fechamento {
+    const fn novo() -> Self {
+        Self(Mutex::new(EstadoDoFechamento { fechando: false, tentativa: 0, respondida: 0 }))
+    }
+    fn estado(&self) -> std::sync::MutexGuard<'_, EstadoDoFechamento> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Um X: devolve o número da nova tentativa, ou nada se já há uma esperando (o clique é ignorado).
+    fn comecar(&self) -> Option<u64> {
+        let mut e = self.estado();
+        if e.fechando { return None; }
+        e.fechando = true;
+        e.tentativa += 1;
+        Some(e.tentativa)
+    }
+    /// A tentativa `t` ainda espera resposta.
+    fn vale(&self, t: u64) -> bool { self.estado().vale(t) }
+    /// Resposta da página à tentativa `t`: `true` só para a tentativa vigente, uma vez.
+    fn responder(&self, t: u64) -> bool { self.responder_e(t, || {}) }
+    /// `responder`, com `durante` rodando entre conferir e marcar (nos testes, para forçar uma ordem de execução).
+    fn responder_e(&self, t: u64, durante: impl FnOnce()) -> bool {
+        let mut e = self.estado();
+        let ok = e.vale(t);
+        durante();
+        if ok { e.respondida = t; }
+        ok
+    }
+    /// A pessoa disse Não: a janela fica, nenhuma resposta antiga vale e o próximo X começa outra tentativa.
+    fn cancelar(&self) {
+        self.estado().fechando = false;
+    }
+}
+
+static FECHAMENTO: Fechamento = Fechamento::novo();
 const PRAZO_PARA_FECHAR: Duration = Duration::from_secs(8);
-const AO_FECHAR: &str = "Promise.resolve(window.__bancadaAoFechar ? window.__bancadaAoFechar() : true)\
-    .catch(() => false).then((gravou) => window.__TAURI__.core.invoke(gravou === true ? 'fechar' : 'fechar_sem_gravar'))";
+
+/// Pede à página que grave e responda com o número da tentativa. Sem a função da página, não dá para saber se gravou:
+/// a resposta é `fechar_sem_gravar`, e a pessoa decide.
+fn ao_fechar_js(tentativa: u64) -> String {
+    format!("Promise.resolve(window.__bancadaAoFechar ? window.__bancadaAoFechar() : false)\
+        .catch(() => false).then((gravou) => window.__TAURI__.core.invoke(gravou === true ? 'fechar' : 'fechar_sem_gravar', \
+        {{ tentativa: {tentativa} }}))")
+}
 
 fn ao_fechar(janela: &tauri::Window, evento: &WindowEvent) {
     let WindowEvent::CloseRequested { api, .. } = evento else { return };
-    // já fechando (esperando a gravação): mais um clique no X é ignorado; se demorar, o programa pergunta no prazo
-    if FECHANDO.swap(true, Ordering::SeqCst) {
-        api.prevent_close();
-        return;
-    }
     let Some(pagina) = janela.app_handle().get_webview_window("principal") else { return };
     api.prevent_close();
-    RESPONDEU.store(false, Ordering::SeqCst);
+    // já fechando (esperando a gravação): mais um clique no X é ignorado; se demorar, o programa pergunta no prazo
+    let Some(tentativa) = FECHAMENTO.comecar() else { return };
     // não deu nem para pedir à página que grave: a pessoa decide, como quando a gravação falha
-    if pagina.eval(AO_FECHAR).is_err() {
-        std::thread::spawn(move || fechar_se_a_pessoa_quiser(SEM_CONFERIR, perguntar_se_fecha, || { let _ = pagina.destroy(); }));
+    if pagina.eval(ao_fechar_js(tentativa)).is_err() {
+        FECHAMENTO.responder(tentativa);
+        std::thread::spawn(move || fechar_se_a_pessoa_quiser(&FECHAMENTO, SEM_CONFERIR, perguntar_se_fecha,
+            || { let _ = pagina.destroy(); }));
         return;
     }
     std::thread::spawn(move || {
         let inicio = std::time::Instant::now();
         while inicio.elapsed() < PRAZO_PARA_FECHAR {
-            if RESPONDEU.load(Ordering::SeqCst) { return; }
+            if !FECHAMENTO.vale(tentativa) { return; }
             std::thread::sleep(Duration::from_millis(100));
         }
-        if RESPONDEU.load(Ordering::SeqCst) || !FECHANDO.load(Ordering::SeqCst) { return; }
-        fechar_se_a_pessoa_quiser(DEMOROU, perguntar_se_fecha, || { let _ = pagina.destroy(); });
+        // a pergunta do prazo toma o lugar da resposta: uma resposta que chegue com ela aberta não abre outra
+        if !FECHAMENTO.responder(tentativa) { return; }
+        fechar_se_a_pessoa_quiser(&FECHAMENTO, DEMOROU, perguntar_se_fecha, || { let _ = pagina.destroy(); });
     });
 }
 
@@ -149,6 +219,15 @@ fn main() {
     if !sistema::janela_unica(&dados, std::time::Duration::from_secs(4)) {
         return;
     }
+    // sem pasta para o perfil do WebView2: aviso nosso e saída limpa, antes da tela de abertura e da janela
+    if !perfil_da_janela_ok(&dados.join("WebView2")) {
+        anotar_erro(&dados, "janela: a pasta do perfil do WebView2 não aceita gravação");
+        sistema::avisar_erro(AVISO_PERFIL);
+        return;
+    }
+    // a tela de abertura nasce aqui: depois de instalar, desinstalar e da segunda janela (que só traz a primeira para a
+    // frente), e antes do WebView2
+    abertura::mostrar();
     // todas as cópias do arquivo chegam à página antes de ela carregar, como estão no disco (nada é promovido, copiado
     // ou apagado ao abrir): o simulador confere cada uma e abre a de maior revisão, entre elas e o localStorage
     // (o arquivo principal vai à parte só se existir: sem ele, a reserva não pode aparecer na pergunta como principal)
@@ -171,52 +250,142 @@ fn main() {
     registrar_erros_fatais(dados.clone());
     let resultado = tauri::Builder::default()
         .manage(Dados(dados.clone()))
-        .invoke_handler(tauri::generate_handler![salvar_circuito, migrar_circuitos, ver_versao_nova, fechar, fechar_sem_gravar])
+        .invoke_handler(tauri::generate_handler![salvar_circuito, migrar_circuitos, ver_versao_nova, fechar, fechar_sem_gravar,
+            abertura_pronta])
         .on_window_event(ao_fechar)
         .setup(move |app| {
-            // a janela nasce invisível e só aparece pronta (fechar antes da hora derrubava a criação do WebView2 no Giz
-            // Livre, 29/10/2026); se a criação falhar (WebView2 ainda ocupado depois de uma queda, ou logo depois de
-            // instalar), tenta de novo, esperando cada vez mais
-            let mut erro = None;
-            for tentativa in 1..=ESPERAS_DA_JANELA.len() + 1 {
-                match criar_janela(app, &webview, &inicio, janela_visivel_ao_criar(tentativa)) {
-                    Ok(()) => return Ok(()),
-                    Err(e) => {
+            // as tentativas de criar a janela saem da thread de eventos (achado da VM, resto-220): uma thread à parte
+            // manda cada uma para lá, com prazo, e espera entre elas; a janela nasce invisível e só aparece pronta
+            // (fechar antes da hora derrubava a criação do WebView2 no Giz Livre, 29/10/2026)
+            let h = app.handle().clone();
+            std::thread::spawn(move || {
+                let hc = h.clone();
+                let criar: Criar = std::sync::Arc::new(move |tentativa| {
+                    let r = ensaio_da_janela(tentativa)
+                        .and_then(|()| criar_janela(&hc, &webview, &inicio, janela_visivel_ao_criar(tentativa)).map_err(|e| e.to_string()));
+                    if r.is_err() {
+                        if let Some(j) = hc.get_webview_window("principal") { let _ = j.destroy(); }
+                    }
+                    r
+                });
+                let hm = h.clone();
+                let perfil = dados.join("WebView2").join("EBWebView");
+                let r = abrir_com_tentativas(&ESPERAS_DA_JANELA, PRAZO_POR_TENTATIVA,
+                    move |tarefa| { let _ = hm.run_on_main_thread(tarefa); }, criar,
+                    |tentativa, e| {
                         anotar_erro(&dados, &format!("janela: erro ao criar (tentativa {tentativa}): {e}"));
-                        if let Some(j) = app.get_webview_window("principal") { let _ = j.destroy(); }
                         // o WebView2 desta tentativa pode ficar preso ao perfil e estragar as próximas
-                        let presos = sistema::encerrar_webview2_deste_programa(&webview.join("EBWebView"));
+                        let presos = sistema::encerrar_webview2_deste_programa(&perfil);
                         if presos > 0 { anotar_erro(&dados, &format!("janela: WebView2 da tentativa encerrado ({presos})")); }
-                        erro = Some(e);
-                        if let Some(ms) = ESPERAS_DA_JANELA.get(tentativa - 1) {
-                            std::thread::sleep(Duration::from_millis(*ms));
+                    },
+                    |ms| std::thread::sleep(Duration::from_millis(ms)));
+                match r {
+                    Ok(_) => abertura::janela_pronta(),
+                    Err(f) => {
+                        if let Falha::NaoVoltou(n) = f {
+                            anotar_erro(&dados, &format!("janela: a tentativa {n} não voltou em {} s", PRAZO_POR_TENTATIVA.as_secs()));
                         }
+                        avisar_que_nao_abriu();
+                        // a thread de eventos pode estar presa: sair daqui, sem depender dela
+                        std::process::exit(1);
                     }
                 }
-            }
-            Err(erro.map(Box::from).unwrap_or_else(|| "janela não criada".into()))
+            });
+            Ok(())
         })
         .run(tauri::generate_context!());
     if resultado.is_err() {
-        sistema::avisar_erro(NAO_ABRIU);
+        avisar_que_nao_abriu();
     }
+}
+
+/// Como terminou a abertura da janela, tentativa por tentativa.
+#[derive(Debug, PartialEq)]
+enum Falha {
+    /// Todas as tentativas deram erro.
+    Erros,
+    /// A tentativa `n` não voltou no prazo: a thread de eventos ficou presa nela.
+    NaoVoltou(usize),
+}
+
+type Criar = std::sync::Arc<dyn Fn(usize) -> Result<(), String> + Send + Sync>;
+
+/// Cria a janela em até `esperas.len() + 1` tentativas. Cada tentativa vai para a thread de eventos por `mandar` e tem
+/// `prazo` para responder; a espera entre elas acontece aqui, fora da thread de eventos (que precisa ficar livre para
+/// desfazer a janela da tentativa). Se uma tentativa não volta, a thread de eventos está presa nela: não adianta mandar
+/// outra, e a resposta é `NaoVoltou` (o programa avisa e sai).
+fn abrir_com_tentativas(esperas: &[u64], prazo: Duration, mandar: impl Fn(Box<dyn FnOnce() + Send>), criar: Criar,
+    mut ao_falhar: impl FnMut(usize, &str), mut esperar: impl FnMut(u64)) -> Result<usize, Falha> {
+    for tentativa in 1..=esperas.len() + 1 {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let c = criar.clone();
+        mandar(Box::new(move || { let _ = tx.send(c(tentativa)); }));
+        match rx.recv_timeout(prazo) {
+            Ok(Ok(())) => return Ok(tentativa),
+            Ok(Err(e)) => {
+                ao_falhar(tentativa, &e);
+                if let Some(ms) = esperas.get(tentativa - 1) { esperar(*ms); }
+            }
+            Err(_) => return Err(Falha::NaoVoltou(tentativa)),
+        }
+    }
+    Err(Falha::Erros)
 }
 
 /// Espera antes de cada nova tentativa de criar a janela. Logo depois de instalar, a criação falhou com 0x80070578 em
 /// várias aberturas seguidas (bateria da 2.1.1-rc.1, 29/10/2026); três tentativas em 1,6 s não bastaram. São 15 s no
 /// total, com o aviso só no fim.
 const ESPERAS_DA_JANELA: [u64; 4] = [500, 2_000, 5_000, 7_500];
+/// Uma tentativa de criar a janela que não volta nesse tempo prendeu a thread de eventos (achado da VM, resto-220). A
+/// criação normal leva poucos segundos, também numa máquina lenta; o limite da tela de abertura é de 25 s.
+const PRAZO_POR_TENTATIVA: Duration = Duration::from_secs(20);
+
+/// Ensaio da falha da janela, para a VM: com BANCADA_ENSAIO_JANELA=falha toda tentativa dá erro; com =trava a 1ª dá
+/// erro e a 2ª prende a thread de eventos (o caso da rodada resto-220). Sem a variável, nada muda.
+fn ensaio_da_janela(tentativa: usize) -> Result<(), String> {
+    match std::env::var("BANCADA_ENSAIO_JANELA").as_deref() {
+        Ok("falha") => Err("ensaio: falha forçada".into()),
+        Ok("trava") if tentativa == 1 => Err("ensaio: falha forçada".into()),
+        Ok("trava") => loop { std::thread::sleep(Duration::from_secs(3600)); },
+        _ => Ok(()),
+    }
+}
+
+/// VM-02 do Giz Livre, igual aqui (rodada resto-220): o WebView2 cria o perfil (EBWebView) na pasta de dados. Se não
+/// pode (um arquivo no lugar da pasta, sem permissão, pendrive protegido), a criação da janela falhava. Agora a pasta é
+/// conferida antes de tudo, com uma gravação de prova.
+fn perfil_da_janela_ok(webview: &std::path::Path) -> bool {
+    let eb = webview.join("EBWebView");
+    if std::fs::create_dir_all(&eb).is_err() { return false; }
+    let prova = eb.join(format!("bancada-prova-{}.tmp", std::process::id()));
+    let ok = std::fs::write(&prova, b"ok").is_ok();
+    let _ = std::fs::remove_file(&prova);
+    ok
+}
+
+const AVISO_PERFIL: &str = "O Bancada Livre não conseguiu preparar a pasta de trabalho da janela.\n\nReinicie o computador e \
+    abra o Bancada Livre de novo; se acontecer outra vez, instale de novo. Os circuitos salvos não foram afetados.";
 
 const NAO_ABRIU: &str = "O Bancada Livre não conseguiu abrir a janela agora (o componente WebView2 da Microsoft pode estar \
     ocupado, por exemplo logo depois de o programa fechar de repente).\n\nAbra o Bancada Livre de novo em alguns segundos. \
     Os circuitos salvos não foram afetados. Se acontecer de novo, reinicie o computador.";
+
+/// A janela não abriu: a tela de abertura some na hora e fica o aviso, uma vez só (o erro fatal e o fim do
+/// `tauri::Builder::run` podem chegar os dois aqui).
+fn avisar_que_nao_abriu() {
+    abertura::sumir_na_hora();
+    if !AVISOU_QUE_NAO_ABRIU.swap(true, Ordering::SeqCst) {
+        sistema::avisar_erro(NAO_ABRIU);
+    }
+}
+static AVISOU_QUE_NAO_ABRIU: AtomicBool = AtomicBool::new(false);
 
 /// Só a primeira tentativa cria a janela invisível. Escondida, o WebView2 às vezes recusa a janela com 0x80070578 em
 /// todas as tentativas (bateria da 2.1.1-rc.2, 29/10/2026; o Giz na Tela viu o mesmo): a partir da segunda, ela nasce
 /// visível, como na 2.1.0.
 fn janela_visivel_ao_criar(tentativa: usize) -> bool { tentativa > 1 }
 
-fn criar_janela(app: &tauri::App, webview: &std::path::Path, inicio: &str, visivel: bool) -> tauri::Result<()> {
+fn criar_janela(app: &tauri::AppHandle, webview: &std::path::Path, inicio: &str, visivel: bool) -> tauri::Result<()> {
     let j = WebviewWindowBuilder::new(app, "principal", WebviewUrl::App("index.html".into()))
         .title("Bancada Livre")
         .inner_size(1366.0, 800.0)
@@ -248,7 +417,7 @@ fn anotar_erro(dados: &std::path::Path, texto: &str) {
 fn registrar_erros_fatais(dados: PathBuf) {
     std::panic::set_hook(Box::new(move |info| {
         anotar_erro(&dados, &format!("erro fatal: {info}"));
-        sistema::avisar_erro(NAO_ABRIU);
+        avisar_que_nao_abriu();
     }));
 }
 
@@ -280,21 +449,166 @@ mod testes {
     #[test]
     fn sem_confirmacao_da_pagina_a_janela_so_fecha_com_o_sim() {
         use std::cell::Cell;
+        let f = Fechamento::novo();
         let (perguntas, destruida) = (Cell::new(0), Cell::new(false));
-        FECHANDO.store(true, Ordering::SeqCst);
-        fechar_se_a_pessoa_quiser(SEM_CONFERIR, |_| { perguntas.set(perguntas.get() + 1); false }, || destruida.set(true));
-        assert!(!destruida.get() && perguntas.get() == 1 && !FECHANDO.load(Ordering::SeqCst));
-        fechar_se_a_pessoa_quiser(SEM_CONFERIR, |_| true, || destruida.set(true));
+        assert_eq!(f.comecar(), Some(1));
+        fechar_se_a_pessoa_quiser(&f, SEM_CONFERIR, |_| { perguntas.set(perguntas.get() + 1); false }, || destruida.set(true));
+        assert!(!destruida.get() && perguntas.get() == 1 && !f.estado().fechando);
+        assert_eq!(f.comecar(), Some(2), "depois do Não, o X volta a ser atendido");
+        fechar_se_a_pessoa_quiser(&f, SEM_CONFERIR, |_| true, || destruida.set(true));
         assert!(destruida.get());
         let codigo = include_str!("main.rs");
-        let ramo = &codigo[codigo.find("if pagina.eval(AO_FECHAR).is_err()").unwrap()..][..250];
-        assert!(ramo.contains("fechar_se_a_pessoa_quiser(SEM_CONFERIR"), "o erro do eval não pergunta antes de fechar");
+        let ramo = &codigo[codigo.find("if pagina.eval(ao_fechar_js(tentativa)).is_err()").unwrap()..][..300];
+        assert!(ramo.contains("fechar_se_a_pessoa_quiser(&FECHAMENTO, SEM_CONFERIR"), "o erro do eval não pergunta antes de fechar");
     }
 
-    // N-C1 (auditoria do modelo nativo): resposta vazia, null ou estranha da página não fecha sem perguntar
+    // N-C1 (auditoria do modelo nativo): resposta vazia, null ou estranha da página não fecha sem perguntar; A-02 da
+    // auditoria da 2.2.0-rc.1: sem a função da página, também pergunta
     #[test]
     fn so_fecha_direto_quando_a_pagina_diz_que_gravou() {
-        assert!(AO_FECHAR.contains("gravou === true ? 'fechar' : 'fechar_sem_gravar'"));
+        let js = ao_fechar_js(7);
+        assert!(js.contains("gravou === true ? 'fechar' : 'fechar_sem_gravar'"));
+        assert!(js.contains("window.__bancadaAoFechar() : false)"));
+        assert!(js.contains("{ tentativa: 7 }"));
+    }
+
+    // A-01 (auditoria da 2.2.0-rc.1): depois do Não, a resposta atrasada da página (sucesso ou falha) não fecha a janela
+    // nem volta a perguntar; depois de um X novo, só a resposta dele vale
+    #[test]
+    fn resposta_atrasada_de_tentativa_cancelada_e_ignorada() {
+        let f = Fechamento::novo();
+        let primeira = f.comecar().unwrap();
+        assert_eq!(f.comecar(), None, "segundo X durante a espera é ignorado");
+        // o prazo venceu: a pergunta do prazo toma o lugar da resposta, e a pessoa diz Não
+        assert!(f.responder(primeira));
+        fechar_se_a_pessoa_quiser(&f, DEMOROU, |_| false, || panic!("fechou depois do Não"));
+        // a resposta atrasada da primeira tentativa chega: sucesso ou falha, nada acontece
+        assert!(!f.responder(primeira), "a resposta atrasada valeu depois do Não");
+        // X novo: a resposta antiga continua sem valer, e a nova vale uma vez só
+        let segunda = f.comecar().unwrap();
+        assert_ne!(segunda, primeira);
+        assert!(!f.responder(primeira), "a resposta da tentativa antiga valeu no lugar da nova");
+        assert!(f.responder(segunda));
+        assert!(!f.responder(segunda), "a mesma resposta valeu duas vezes");
+    }
+
+    // A-01: Não na pergunta da falha, depois resposta repetida da mesma tentativa: não pergunta de novo
+    #[test]
+    fn nao_na_falha_nao_deixa_a_mesma_resposta_perguntar_de_novo() {
+        let f = Fechamento::novo();
+        let t = f.comecar().unwrap();
+        assert!(f.responder(t));
+        fechar_se_a_pessoa_quiser(&f, NAO_GRAVOU, |_| false, || panic!("fechou depois do Não"));
+        assert!(!f.responder(t));
+        assert!(!f.vale(t));
+    }
+
+    // N-01 (auditoria da 2.2.0-rc.2): a rotina do prazo conferia a tentativa 1 e só depois a marcava como respondida.
+    // Se, nesse meio, a página respondesse a 1, a pessoa dissesse Não, viesse o X da 2 e outro Não, a rotina atrasada
+    // voltava a marca para 1 e abria uma terceira pergunta.
+    #[test]
+    fn prazo_atrasado_nao_volta_a_marca_nem_pergunta_de_novo() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+        let f: &'static Fechamento = Box::leak(Box::new(Fechamento::novo()));
+        let perguntas = Arc::new(AtomicUsize::new(0));
+        assert_eq!(f.comecar(), Some(1));
+        let outra = {
+            let perguntas = perguntas.clone();
+            move || std::thread::spawn(move || {
+                // a página responde a 1 (falhou), Não; outro X (2), a página responde, Não
+                if f.responder(1) { perguntas.fetch_add(1, Ordering::SeqCst); f.cancelar(); }
+                let t = loop {
+                    if let Some(t) = f.comecar() { break t; }
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                if f.responder(t) { perguntas.fetch_add(1, Ordering::SeqCst); f.cancelar(); }
+            })
+        };
+        let mut fio = None;
+        // a rotina do prazo é interrompida entre conferir e marcar; a outra sequência roda nesse meio
+        let prazo = f.responder_e(1, || {
+            fio = Some(outra());
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        if prazo { perguntas.fetch_add(1, Ordering::SeqCst); f.cancelar(); }
+        fio.unwrap().join().unwrap();
+        assert_eq!(perguntas.load(Ordering::SeqCst), 2);
+        assert!(!f.responder(1), "a tentativa 1 já foi respondida");
+    }
+
+    // Achado da VM (rodada resto-220, 16/12/2026): com a 1ª criação da janela falhando, a 2ª não voltava (o laço de
+    // tentativas rodava na thread de eventos, que teria de atender o "desfazer" da tentativa); sem aviso, a tela de
+    // abertura saía só pelo limite de 25 s e o processo ficava vivo. Agora cada tentativa tem prazo e a espera fica fora.
+    #[test]
+    fn criacao_que_nao_volta_vira_aviso_no_prazo() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let criar: Criar = std::sync::Arc::new(|t| {
+                if t == 1 { return Err("0x80080005".into()); }
+                loop { std::thread::sleep(Duration::from_secs(60)); }
+            });
+            let mut falhas = Vec::new();
+            let r = abrir_com_tentativas(&[10, 10], Duration::from_millis(300),
+                |tarefa| { std::thread::spawn(tarefa); }, criar, |t, e| falhas.push(format!("{t}: {e}")), |_| {});
+            let _ = tx.send((r, falhas));
+        });
+        let (r, falhas) = rx.recv_timeout(Duration::from_secs(5)).expect("a criação presa segurou a abertura, sem aviso");
+        assert_eq!(r, Err(Falha::NaoVoltou(2)));
+        assert_eq!(falhas, ["1: 0x80080005"]);
+    }
+
+    // a ideia do Giz Livre (VM-02): perfil impossível é conferido antes, com aviso nosso, sem caminho
+    #[test]
+    fn perfil_impossivel_e_visto_antes_da_janela() {
+        let pasta = std::env::temp_dir().join(format!("bancada-perfil-{}", std::process::id()));
+        struct Limpa(PathBuf);
+        impl Drop for Limpa { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+        let _limpa = Limpa(pasta.clone());
+        std::fs::create_dir_all(&pasta).unwrap();
+        std::fs::write(pasta.join("WebView2"), b"arquivo no lugar da pasta").unwrap();
+        assert!(!perfil_da_janela_ok(&pasta.join("WebView2")));
+        assert!(perfil_da_janela_ok(&pasta.join("outra").join("WebView2")));
+        assert!(std::fs::read_dir(pasta.join("outra").join("WebView2").join("EBWebView")).unwrap().next().is_none(), "a prova fica");
+        for proibido in ["\\", "/", ".exe", "0x", "WebView2", "EBWebView"] {
+            assert!(!AVISO_PERFIL.contains(proibido), "{proibido}");
+        }
+        let codigo = include_str!("main.rs");
+        let m = &codigo[codigo.find("fn main()").unwrap()..];
+        assert!(m.find("perfil_da_janela_ok(").unwrap() < m.find("abertura::mostrar()").unwrap(), "a conferência vem antes da tela");
+    }
+
+    #[test]
+    fn tentativas_com_erro_esperam_fora_e_acabam_em_aviso() {
+        let vezes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let v = vezes.clone();
+        let criar: Criar = std::sync::Arc::new(move |_| { v.fetch_add(1, std::sync::atomic::Ordering::SeqCst); Err("ocupado".into()) });
+        let mut esperas = Vec::new();
+        let r = abrir_com_tentativas(&[5, 6, 7], Duration::from_secs(2), |tarefa| { std::thread::spawn(tarefa); }, criar,
+            |_, _| {}, |ms| esperas.push(ms));
+        assert_eq!(r, Err(Falha::Erros));
+        assert_eq!(vezes.load(std::sync::atomic::Ordering::SeqCst), 4);
+        assert_eq!(esperas, [5, 6, 7]);
+        let criar: Criar = std::sync::Arc::new(|t| if t < 3 { Err("ocupado".into()) } else { Ok(()) });
+        let r = abrir_com_tentativas(&[1, 1, 1], Duration::from_secs(2), |tarefa| { std::thread::spawn(tarefa); }, criar,
+            |_, _| {}, |_| {});
+        assert_eq!(r, Ok(3));
+    }
+
+    #[test]
+    fn manifesto_completo_e_so_ascii() {
+        const MANIFESTO: &str = include_str!("../bancada.manifest");
+        // um acento no manifesto quebra a abertura do exe (erro 14001, lado a lado)
+        assert!(MANIFESTO.is_ascii());
+        assert!(!MANIFESTO.contains("<!--"), "sem comentário no manifesto");
+        for item in ["Microsoft.Windows.Common-Controls", r#"level="asInvoker""#, r#"uiAccess="false""#,
+                     "{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}", "PerMonitorV2", "true/pm"] {
+            assert!(MANIFESTO.contains(item), "falta {item}");
+        }
+        let build = include_str!("../build.rs");
+        assert!(build.contains("app_manifest(include_str!(\"bancada.manifest\"))"));
+        let cargo = include_str!("../Cargo.toml");
+        assert!(cargo.contains("OriginalFilename = \"BancadaLivre.exe\"") && cargo.contains("InternalName = \"BancadaLivre\""));
     }
 
     #[test]

@@ -128,6 +128,114 @@ describe('salvamento no programa do Windows', () => {
     expect(guardado.get('simulador-portas:autosave')).toContain('"ultimo"')
   })
 
+  // A-02 (auditoria da 2.2.0-rc.1): um LED posto durante a gravação lenta da chave ficava fora da gravação, e a
+  // página dizia ao programa que podia fechar
+  it('ao fechar, a mudança feita enquanto a gravação esperava também é gravada antes de autorizar', async () => {
+    const enviados: string[] = []
+    const invoke = vi.fn((comando: string, args?: { texto?: string }) => new Promise<void>((r) => setTimeout(() => {
+      if (comando === 'salvar_circuito') enviados.push(args!.texto!)
+      r()
+    }, 1000)))
+    const guardado = ambiente({ __TAURI__: { core: { invoke } } })
+    const { useCircuit } = await import('../state/store')
+    const chave = { id: 'chave', type: 'SWITCH' as const, x: 0, y: 0, state: 0 as const }
+    useCircuit.setState({ components: [chave], wires: [] })
+    const fechar = (window as unknown as { __bancadaAoFechar: () => Promise<boolean> }).__bancadaAoFechar
+    let resposta: boolean | undefined
+    void fechar().then((r) => (resposta = r))
+    await vi.advanceTimersByTimeAsync(100)
+    useCircuit.setState({ components: [chave, { id: 'led', type: 'LED', x: 40, y: 0 }], wires: [] })
+    await vi.advanceTimersByTimeAsync(900)
+    // a gravação da chave terminou, mas o LED ainda não foi gravado: a página não pode autorizar o fechamento
+    expect(resposta).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(resposta).toBe(true)
+    expect(enviados[enviados.length - 1]).toContain('"led"')
+    expect(guardado.get('simulador-portas:autosave')).toContain('"led"')
+  })
+
+  it('ao fechar, se a gravação da mudança feita durante a espera falhar, a página não autoriza', async () => {
+    let vez = 0
+    const invoke = vi.fn((comando: string) => new Promise<void>((r, falha) => setTimeout(() => {
+      if (comando === 'salvar_circuito' && ++vez > 1) falha(new Error('disco cheio'))
+      else r()
+    }, 1000)))
+    ambiente({ __TAURI__: { core: { invoke } } })
+    const { useCircuit } = await import('../state/store')
+    useCircuit.setState({ components: [{ id: 'chave', type: 'SWITCH', x: 0, y: 0, state: 0 }], wires: [] })
+    const fechar = (window as unknown as { __bancadaAoFechar: () => Promise<boolean> }).__bancadaAoFechar
+    let resposta: boolean | undefined
+    void fechar().then((r) => (resposta = r))
+    await vi.advanceTimersByTimeAsync(100)
+    useCircuit.setState({ components: [{ id: 'led', type: 'LED', x: 40, y: 0 }], wires: [] })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(resposta).toBe(false)
+  })
+
+  // A-02 (auditoria da 2.2.0-rc.2): com o clock pausado, um "Avançar meio período" durante a gravação lenta virava o
+  // flip-flop só na memória; a página autorizava fechar com a cópia antiga (Q = 0) e o circuito reabria em 0
+  describe('ao fechar, o avanço manual do clock durante a gravação', () => {
+    async function preparar(falharASegunda = false, semLocal = false) {
+      const enviados: string[] = []
+      let vez = 0
+      const invoke = vi.fn((comando: string, args?: { texto?: string }) => new Promise<void>((r, falha) => setTimeout(() => {
+        if (comando !== 'salvar_circuito') return r()
+        if (falharASegunda && ++vez > 1) return falha(new Error('disco cheio'))
+        enviados.push(args!.texto!)
+        r()
+      }, 1000)))
+      ambiente({ __TAURI__: { core: { invoke } } })
+      if (semLocal) {
+        const recusa = () => { throw new Error('armazenamento indisponível') }
+        vi.stubGlobal('localStorage', { getItem: recusa, setItem: recusa, removeItem: recusa })
+      }
+      const { useCircuit } = await import('../state/store')
+      const { EXAMPLES } = await import('../examples')
+      const ex = EXAMPLES.find((e) => e.name === 'Divisor de frequência com flip-flop T')!
+      useCircuit.setState({ components: ex.components, wires: ex.wires, clockRunning: false })
+      await vi.advanceTimersByTimeAsync(2000)
+      const q = () => useCircuit.getState().components.find((c) => c.id === 'e3')!.q
+      const qNoTexto = (texto: string) =>
+        (JSON.parse(texto) as { components: { id: string; q?: number }[] }).components.find((c) => c.id === 'e3')!.q
+      expect(q() ?? 0).toBe(0)
+      vez = 0 // conta só as gravações do fechamento
+      const fechar = (window as unknown as { __bancadaAoFechar: () => Promise<boolean> }).__bancadaAoFechar
+      let resposta: boolean | undefined
+      // o que já tinha chegado ao arquivo no instante da autorização (gravações depois dela não salvam o fechamento)
+      let enviadosNaResposta: string[] = []
+      // uma mudança de rótulo deixa uma gravação pendente; o fechamento a começa e o clique chega no meio dela
+      useCircuit.setState({
+        components: useCircuit.getState().components.map((c) => (c.id === 'e4' ? { ...c, label: 'Saída' } : c)),
+      })
+      void fechar().then((r) => {
+        resposta = r
+        enviadosNaResposta = [...enviados]
+      })
+      await vi.advanceTimersByTimeAsync(100)
+      useCircuit.getState().stepClock()
+      expect(q()).toBe(1)
+      await vi.advanceTimersByTimeAsync(5000)
+      return { resposta: () => resposta, enviados: () => enviadosNaResposta, qNoTexto }
+    }
+
+    it('entra numa nova gravação antes de autorizar: o arquivo fica com Q = 1', async () => {
+      const { resposta, enviados, qNoTexto } = await preparar()
+      expect(resposta()).toBe(true)
+      expect(qNoTexto(enviados()[enviados().length - 1])).toBe(1)
+    })
+
+    it('o mesmo sem armazenamento local', async () => {
+      const { resposta, enviados, qNoTexto } = await preparar(false, true)
+      expect(resposta()).toBe(true)
+      expect(qNoTexto(enviados()[enviados().length - 1])).toBe(1)
+    })
+
+    it('se essa nova gravação falhar, a página não autoriza e o programa pergunta', async () => {
+      const { resposta } = await preparar(true)
+      expect(resposta()).toBe(false)
+    })
+  })
+
   it('se a gravação em arquivo falhar, o aviso fica visível no estado (e some quando volta a gravar)', async () => {
     vi.useFakeTimers()
     const invoke = vi.fn((): Promise<void> => Promise.reject(new Error('disco cheio')))

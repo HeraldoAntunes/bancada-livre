@@ -940,7 +940,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## Texto 16
 
-Usado por: cookie 0.18.2 (LICENSE-APACHE).
+Usado por: cookie 0.18.3 (LICENSE-APACHE).
 
 ~~~text
 Apache License
@@ -1149,7 +1149,7 @@ limitations under the License.
 
 ## Texto 17
 
-Usado por: cookie 0.18.2 (LICENSE-MIT).
+Usado por: cookie 0.18.3 (LICENSE-MIT).
 
 ~~~text
 Copyright (c) 2017 Sergio Benitez

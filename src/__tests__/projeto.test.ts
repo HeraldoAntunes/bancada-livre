@@ -21,6 +21,8 @@ import sistemaRs from '../../src-tauri/src/sistema.rs?raw'
 import instalacaoRs from '../../src-tauri/src/instalacao.rs?raw'
 import mainRs from '../../src-tauri/src/main.rs?raw'
 import capacidades from '../../src-tauri/capabilities/padrao.json'
+import buildRs from '../../src-tauri/build.rs?raw'
+import cspTs from '../build/csp.ts?raw'
 
 describe('versão igual em todos os lugares', () => {
   // A tela Sobre e a barra leem a versão do package.json; os demais lugares são texto.
@@ -139,6 +141,34 @@ describe('README e tela Sobre', () => {
     expect(lista.length).toBeGreaterThan(0)
     for (const nome of lista) expect(capacidades.description).toContain(nome)
     expect(capacidades.description).toContain(`${lista.length} comandos`)
+  })
+
+  it('CSP também no programa: a mesma do HTML, com o IPC do Tauri liberado e os estilos do React intactos', () => {
+    const csp = tauriConf.app.security.csp as Record<string, string>
+    // as diretivas iguais às do <meta> que o build põe no HTML (src/build/csp.ts)
+    for (const [diretiva, valor] of Object.entries({
+      'default-src': "'none'", 'style-src': "'unsafe-inline'", 'img-src': 'data: blob:',
+      'object-src': "'none'", 'base-uri': "'none'", 'form-action': "'none'",
+    })) {
+      expect(csp[diretiva]).toBe(valor)
+      expect(cspTs).toContain(`${diretiva} ${valor}`)
+    }
+    // scripts só do próprio programa (o Tauri acrescenta os hashes dos que ele mesmo injeta) e rede só para o IPC
+    expect(csp['script-src']).toBe("'self'")
+    expect(csp['connect-src']).toBe('ipc: http://ipc.localhost')
+    // com um hash no style-src, o navegador ignora o 'unsafe-inline' e o React perde os estilos: o Tauri não mexe nele
+    expect(tauriConf.app.security.dangerousDisableAssetCspModification).toEqual(['style-src'])
+  })
+
+  it('permissões mínimas: a página só chama os comandos do programa, um por um, sem os plugins do núcleo', () => {
+    const lista = /generate_handler!\[([^\]]+)\]/.exec(mainRs)![1].split(',').map(s => s.trim())
+    const esperado = lista.map(nome => `allow-${nome.replace(/_/g, '-')}`).sort()
+    expect([...capacidades.permissions].sort()).toEqual(esperado)
+    expect(JSON.stringify(capacidades.permissions)).not.toMatch(/core:/)
+    // o build.rs declara os mesmos comandos (sem isso, o Tauri não gera as permissões allow-*)
+    const declarados = /const COMANDOS: \[&str; \d+\] = \[([^\]]+)\]/.exec(buildRs)![1].match(/"([a-z_]+)"/g)!
+      .map(s => s.slice(1, -1)).sort()
+    expect(declarados).toEqual([...lista].sort())
   })
 
   it('Sobre cita as bibliotecas Rust do programa do Windows (THIRD-PARTY-RUST.md)', () => {
@@ -302,6 +332,14 @@ describe('executável e instalador (Windows)', () => {
     expect(build).not.toMatch(/Copy-Item \$exe (?:\$programa|"pacote\\)/)
   })
 
+  it('a limpeza do pacote\\ para antes se houver arquivo do Git lá dentro (notas da 2.1.2 apagadas em 10/12/2026)', () => {
+    const build = arq('build.ps1')
+    const trava = build.indexOf('git ls-files pacote')
+    expect(trava).toBeGreaterThan(0)
+    expect(trava).toBeLessThan(build.indexOf('Get-ChildItem pacote -ErrorAction SilentlyContinue'))
+    expect(build).toMatch(/if \(\$rastreados\.Count\) \{ throw /)
+  })
+
   it('o exe não leva os caminhos desta máquina (usuário e pasta do projeto, achado na 2.1.1-rc.1)', () => {
     const build = arq('build.ps1')
     expect(build).toContain('CARGO_ENCODED_RUSTFLAGS')
@@ -322,6 +360,33 @@ describe('executável e instalador (Windows)', () => {
   it('THIRD-PARTY-NOTICES cita o que vai no programa', () => {
     for (const nome of ['Tauri', 'WebView2']) expect(notices).toContain(nome)
     for (const nome of ['PyInstaller', 'Inno Setup']) expect(notices).not.toContain(nome)
+  })
+})
+
+// M-02 (auditoria da 2.2.0-rc.1): a <meta> do HTML embutido no programa tinha connect-src 'none', que bloqueava a
+// primeira chamada ao IPC (o Tauri tenta fetch e só depois postMessage). O programa ganha um build próprio, que libera
+// só o canal local do IPC; o HTML avulso continua sem rede
+describe('CSP do HTML avulso e do programa', () => {
+  const html = '<html><head><meta charset="UTF-8"></head><body><script>void 0</script></body></html>'
+  const instalador = import.meta.glob('../../instalador/build.ps1', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
+
+  it('o HTML avulso continua sem rede nenhuma', async () => {
+    const { comCsp } = await import('../build/csp')
+    expect(await comCsp(html)).toContain("connect-src 'none';")
+  })
+
+  it('o HTML do programa libera só o IPC do Tauri, o mesmo do tauri.conf.json', async () => {
+    const { comCsp, CONEXAO_DO_PROGRAMA } = await import('../build/csp')
+    expect(CONEXAO_DO_PROGRAMA).toBe(tauriConf.app.security.csp['connect-src'])
+    const doPrograma = await comCsp(html, CONEXAO_DO_PROGRAMA)
+    expect(doPrograma).toContain(`connect-src ${CONEXAO_DO_PROGRAMA};`)
+    expect(doPrograma.replace(`connect-src ${CONEXAO_DO_PROGRAMA}`, "connect-src 'none'")).toBe(await comCsp(html))
+  })
+
+  it('o programa embute o build próprio, montado pelo build.ps1', () => {
+    expect(tauriConf.build.frontendDist).toBe('../dist-programa')
+    expect((pkg.scripts as Record<string, string>)['build:programa']).toBe('vite build --mode programa')
+    expect(instalador['../../instalador/build.ps1']).toContain('npm run build:programa')
   })
 })
 

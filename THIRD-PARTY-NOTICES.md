@@ -9,7 +9,7 @@ do próprio HTML distribuído, num comentário no fim do arquivo.
 | react | 18.3.1 | MIT | Facebook, Inc. and its affiliates | https://github.com/facebook/react |
 | react-dom | 18.3.1 | MIT | Facebook, Inc. and its affiliates | https://github.com/facebook/react |
 | scheduler | 0.23.2 | MIT | Facebook, Inc. and its affiliates | https://github.com/facebook/react |
-| zustand | 5.0.16 | MIT | Paul Henschel | https://github.com/pmndrs/zustand |
+| zustand | 5.1.0 | MIT | Paul Henschel | https://github.com/pmndrs/zustand |
 
 ## Versão para Windows (instalador)
 
@@ -56,7 +56,7 @@ crates.io.
 | cargo_metadata | 0.19.2 | MIT |
 | cfb | 0.14.0 | MIT |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 |
-| cookie | 0.18.2 | MIT OR Apache-2.0 |
+| cookie | 0.18.3 | MIT OR Apache-2.0 |
 | cpufeatures | 0.2.17 | MIT OR Apache-2.0 |
 | crc32fast | 1.5.3 | MIT OR Apache-2.0 |
 | crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 |

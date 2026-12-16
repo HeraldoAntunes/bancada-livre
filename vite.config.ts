@@ -4,7 +4,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { viteSingleFile } from 'vite-plugin-singlefile'
 import { readFileSync } from 'node:fs'
-import { comCsp } from './src/build/csp'
+import { comCsp, CONEXAO_DO_PROGRAMA } from './src/build/csp'
 import { comIcone } from './src/build/icone'
 
 // Ícone da aba embutido no HTML (no build e no servidor de desenvolvimento).
@@ -16,8 +16,8 @@ const iconeDaAba = {
 // Política de segurança no HTML único (ver src/build/csp.ts). Roda depois do
 // viteSingleFile, quando o script já está embutido e o hash é o definitivo: desde a
 // versão 2.3.4 ele embute na etapa "post" do generateBundle, então esta também é "post"
-// e vem depois dele na lista de plugins.
-const politicaDeSeguranca = {
+// e vem depois dele na lista de plugins. O build do programa do Windows (--mode programa) libera o IPC.
+const politicaDeSeguranca = (conexao?: string) => ({
   name: 'politica-de-seguranca',
   apply: 'build' as const,
   enforce: 'post' as const,
@@ -28,12 +28,12 @@ const politicaDeSeguranca = {
         Object.values(bundle)
           .filter((f) => f.type === 'asset' && f.fileName.endsWith('.html') && typeof f.source === 'string')
           .map(async (f) => {
-            f.source = await comCsp(f.source as string)
+            f.source = await comCsp(f.source as string, conexao)
           }),
       ).then(() => undefined)
     },
   },
-}
+})
 
 // A licença MIT das bibliotecas embutidas pede que o aviso viaje junto com
 // elas; como o build é um arquivo só, o aviso vai num comentário no fim dele.
@@ -49,9 +49,11 @@ const avisoDeTerceiros = {
 
 // viteSingleFile embute JS e CSS no index.html: o build vira UM arquivo
 // autocontido que abre com dois cliques (file://), sem servidor — ideal
-// para distribuir aos alunos.
-export default defineConfig({
-  plugins: [react(), iconeDaAba, viteSingleFile(), avisoDeTerceiros, politicaDeSeguranca],
+// para distribuir aos alunos. O programa do Windows embute o seu, em dist-programa (npm run build:programa).
+export default defineConfig(({ mode }) => ({
+  plugins: [react(), iconeDaAba, viteSingleFile(), avisoDeTerceiros,
+    politicaDeSeguranca(mode === 'programa' ? CONEXAO_DO_PROGRAMA : undefined)],
+  build: { outDir: mode === 'programa' ? 'dist-programa' : 'dist' },
   server: { port: 5173 },
   test: {
     environment: 'node',
@@ -62,4 +64,4 @@ export default defineConfig({
     // janela de recuperação estouravam só sob carga); um teste travado de verdade ainda para em 30 s
     testTimeout: 30_000,
   },
-})
+}))

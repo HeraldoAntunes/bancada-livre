@@ -921,7 +921,12 @@ export const useCircuit = create<CircuitStore>()((set, get) => ({
       c.type === 'CLOCK' ? [500 / (c.freq ?? 1)] : c.type === 'COUNTER' ? [1000 / (c.freq ?? 1)] : [],
     )
     if (passos.length === 0) return
+    // O passo é um clique da pessoa: se mudou o que se grava (memória dos flip-flops), conta como edição, para o
+    // fechamento gravar esse estado antes de autorizar (A-02 da auditoria da 2.2.0-rc.2). As batidas do clock
+    // rodando continuam fora da conta.
+    const antes = textoDoAutosave(get())
     get().tickClocks(Math.min(...passos))
+    if (textoDoAutosave(get()) !== antes) revisaoConteudo++
   },
 
   loadCircuit: (components, wires) => {
@@ -1036,6 +1041,8 @@ const FALHA_SALVAMENTO =
   'O salvamento automático falhou: use Salvar para guardar o circuito num arquivo antes de fechar.'
 /** Intervalo entre as novas tentativas depois de uma gravação que falhou. */
 export const NOVA_TENTATIVA_MS = 5000
+/** Voltas de gravação ao fechar, quando o circuito muda enquanto a anterior esperava. */
+const VOLTAS_AO_FECHAR = 5
 if (typeof window !== 'undefined') {
   let timer: number | undefined
   let novaTentativa: number | undefined
@@ -1216,8 +1223,19 @@ if (typeof window !== 'undefined') {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') descarregar()
   })
   // o programa do Windows chama isto ao fechar a janela: espera a gravação em andamento, grava o que faltar e diz se
-  // conseguiu (se não, o programa pergunta antes de fechar)
-  ;(window as unknown as { __bancadaAoFechar?: () => Promise<boolean> }).__bancadaAoFechar = () => gravar()
+  // conseguiu (se não, o programa pergunta antes de fechar). Uma mudança feita enquanto a gravação esperava (gravação
+  // lenta) entra numa nova volta antes do `true`: o sucesso só vale para o circuito de agora (A-02 da auditoria da
+  // 2.2.0-rc.1). A conta é a das edições, sem as batidas do clock, que não pedem gravação. Se a pessoa não parar de
+  // editar em VOLTAS_AO_FECHAR voltas, a resposta é `false` e o programa pergunta.
+  const aoFechar = async (): Promise<boolean> => {
+    for (let volta = 0; volta < VOLTAS_AO_FECHAR; volta++) {
+      const edicao = revisaoDeEdicao()
+      if (!(await gravar())) return false
+      if (revisaoDeEdicao() === edicao) return true
+    }
+    return false
+  }
+  ;(window as unknown as { __bancadaAoFechar?: () => Promise<boolean> }).__bancadaAoFechar = aoFechar
 }
 
 // Acesso de depuração no dev server (não existe no build de produção nem em testes node).

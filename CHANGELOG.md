@@ -9,6 +9,38 @@ desenvolvimento, antes da primeira publicação.
 
 ## [Não publicado]
 
+## [2.2.0] - 2026-12-16
+
+### Novo
+- **Tela de abertura nova** no programa do Windows: aparece no clique, com o nome, a versão e o andamento ("Montando a
+  bancada…", "Separando os componentes…"), segue o tema claro ou escuro do Windows e some quando o simulador está
+  pronto. Se a janela não abrir, ela some e fica só o aviso, uma vez.
+
+### Mudou
+- **Mais proteção no programa do Windows:** a página do simulador só pode pedir ao programa as 6 ações dele (salvar,
+  recuperar cópias, ver versão nova, fechar e avisar que abriu), e o programa repete a política de segurança do HTML,
+  que bloqueia scripts de fora e acesso à rede.
+- O programa declara ao Windows que funciona no Windows 10 e 11, roda sem pedir administrador e acompanha a escala de
+  cada monitor: a tela de abertura sai nítida em 125% e 150%. As propriedades do BancadaLivre.exe mostram o nome
+  interno e o nome original do arquivo.
+
+### Corrigido
+- **Fechar a janela do programa do Windows** ficou mais seguro. A mudança feita enquanto uma gravação lenta acontecia
+  (inclusive um "Avançar meio período" com o clock pausado) é gravada antes de a janela fechar; se não der para gravar,
+  o programa pergunta antes. Depois de responder "Não" à pergunta de gravação demorada, uma resposta atrasada da
+  tentativa anterior não fecha mais a janela nem repete a pergunta.
+- **Janela que não abre:** se o Windows recusasse a primeira tentativa de criar a janela, o programa podia ficar parado,
+  sem janela e sem aviso. Agora cada tentativa tem prazo e, se nenhuma der certo, aparece o aviso e o programa fecha.
+  Se a pasta de trabalho da janela não puder ser usada, o aviso aparece antes, já na abertura.
+- O programa do Windows libera para a própria página só o canal interno com o programa; o HTML para os alunos continua
+  sem acesso à rede.
+
+### Manutenção e testes
+- Bibliotecas atualizadas: zustand 5.1.0 (vai no programa) e, só nas ferramentas de montagem, Vite 6.4.6, ESLint
+  10.16.0, typescript-eslint 8.74.0, fast-check 4.11.0, cross-spawn 7.1.2 e minimatch 11.0.13, que fecham alertas de
+  segurança das ferramentas. No programa do Windows, a biblioteca cookie foi para a 0.18.3.
+- A montagem para se encontrar um arquivo guardado no Git dentro da pasta de saída, que ela limpa.
+
 ## [2.1.4] - 2026-12-12
 
 ### Corrigido
@@ -401,7 +433,8 @@ que não chegou a sair.
   (ENTRADAS, PORTAS e SAÍDAS) e salvar e abrir circuitos.
 - As 7 portas no símbolo ANSI (de 2 a 8 entradas), chave (SWITCH), NÍVEL ALTO, NÍVEL BAIXO, PUSH BUTTON e LED.
 
-[Não publicado]: https://github.com/HeraldoAntunes/bancada-livre/compare/v2.1.4...HEAD
+[Não publicado]: https://github.com/HeraldoAntunes/bancada-livre/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.2.0
 [2.1.4]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.1.4
 [2.1.3]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.1.3
 [2.1.2]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.1.2

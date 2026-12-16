@@ -43,7 +43,14 @@ export function blocosScript(html: string): BlocoScript[] {
   }
 }
 
-export async function comCsp(html: string): Promise<string> {
+/**
+ * Rede da página dentro do programa do Windows: só o canal local do IPC do Tauri, o mesmo `connect-src` do
+ * tauri.conf.json. Com `'none'` na <meta>, a primeira chamada ao programa era bloqueada (M-02 da auditoria da
+ * 2.2.0-rc.1). O HTML avulso (alunos, navegador) continua sem rede nenhuma.
+ */
+export const CONEXAO_DO_PROGRAMA = 'ipc: http://ipc.localhost'
+
+export async function comCsp(html: string, conexao = "'none'"): Promise<string> {
   // todo <script> precisa entrar no hash; um que escapasse da busca ficaria bloqueado (o texto "<script"
   // dentro do próprio código do programa não conta, porque a busca pula o corpo de cada bloco achado)
   const encontrados = blocosScript(html)
@@ -62,7 +69,7 @@ export async function comCsp(html: string): Promise<string> {
     "style-src 'unsafe-inline'",
     // exportar PNG desenha a bancada numa imagem blob:/data: antes de baixar
     'img-src data: blob:',
-    "connect-src 'none'",
+    `connect-src ${conexao}`,
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
