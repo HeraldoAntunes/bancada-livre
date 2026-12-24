@@ -15,7 +15,7 @@ function ambiente(local: string | null, atual: string, reservas: { texto: string
   const setItem = vi.fn((k: string, v: string) => data.set(k, v))
   const invoke = vi.fn<(comando: string, args?: Record<string, unknown>) => Promise<unknown>>(async () => ({ ok: true }))
   vi.stubGlobal('localStorage', { getItem: (k: string) => data.get(k) ?? null, setItem })
-  vi.stubGlobal('window', { ...janela(), __BANCADA_CIRCUITO__: atual, __BANCADA_CIRCUITO_HORA__: 9500,
+  vi.stubGlobal('window', { ...janela(), __BANCADA_CIRCUITO__: atual, __BANCADA_CIRCUITO_HORA__: 9500, __BANCADA_LUGAR__: 'aqui',
     __BANCADA_RESERVAS__: reservas, __TAURI__: { core: { invoke } },
     ...(perguntar === undefined ? {} : { __BANCADA_PERGUNTAR_MIGRACAO__: perguntar }) })
   return { data, setItem, invoke }
@@ -63,11 +63,16 @@ it('fechar sem responder não grava, mesmo com edição por comando e espera; a 
   const reopened = await import('../store')
   expect(reopened.useCircuit.getState().recuperacao).toHaveLength(2)
 })
-it('todos com envelope continuam escolhendo maior revisão e maior hora sem pergunta', async () => {
-  ambiente(envelope('local', 4, 99999), envelope('atual', 8, 20), [{ texto: envelope('reserva', 8, 30), hora: 1 }])
+it('todos com envelope: maior revisão e maior hora juntas abrem sem pergunta; em desacordo, perguntam', async () => {
+  ambiente(envelope('local', 4, 10), envelope('atual', 8, 20), [{ texto: envelope('reserva', 9, 30), hora: 1 }])
   const { useCircuit } = await import('../store')
   expect(useCircuit.getState().components.map(c => c.id)).toEqual(['reserva'])
   expect(useCircuit.getState().recuperacao).toBeNull()
+  vi.resetModules()
+  ambiente(envelope('local', 4, 99999), envelope('atual', 8, 20), [{ texto: envelope('reserva', 9, 30), hora: 1 }])
+  const { useCircuit: outro } = await import('../store')
+  expect(outro.getState().components).toEqual([])
+  expect(outro.getState().recuperacao).toHaveLength(2)
 })
 it('primeira gravação migra todas as versões e a próxima abertura não pergunta', async () => {
   const local = envelope('velho', 10, 9000), atual = legado('novo')
@@ -101,7 +106,7 @@ it.each(['indisponivel', 'sem-confirmacao'])('migração %s não sobrescreve o s
   await vi.advanceTimersByTimeAsync(401)
   expect(invoke.mock.calls[0][0]).toBe('migrar_circuitos')
   expect(invoke.mock.calls.every(([nome]) => nome === 'migrar_circuitos')).toBe(true)
-  expect(setItem).not.toHaveBeenCalled()
+  expect(setItem).not.toHaveBeenCalledWith(KEY, expect.anything())
   expect(data.get(KEY)).toBe(local)
   expect(useCircuit.getState().falhaSalvamento).not.toBe('')
 })
@@ -117,13 +122,14 @@ it('legado único no navegador ganha envelope preservando a cópia original', as
   expect(invoke).not.toHaveBeenCalled()
 })
 
-it('flag false abre o principal válido em silêncio e migra todas as cópias acima da maior revisão', async () => {
+it('flag false abre o principal válido sem pergunta, avisa das outras versões e migra todas as cópias acima da maior revisão', async () => {
   const atual = legado('principal'), reserva = envelope('reserva', 30, 99999), local = envelope('navegador', 10, 9000)
   const { data, invoke, setItem } = ambiente(local, atual, [{ texto: reserva, hora: 999999 }], false)
   const { useCircuit } = await import('../store')
   expect(useCircuit.getState().components.map(c => c.id)).toEqual(['principal'])
   expect(useCircuit.getState().recuperacao).toBeNull()
-  expect(setItem).not.toHaveBeenCalled()
+  expect(useCircuit.getState().avisoRecuperacao).toMatch(/outras 2 versões.*Versões guardadas/)
+  expect(setItem).not.toHaveBeenCalledWith(KEY, expect.anything())
   expect(invoke).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(401)
   expect(invoke).toHaveBeenCalledTimes(1)
@@ -190,7 +196,7 @@ it.each([null, 0, 'false'])('flag malformada %s não autoriza migração silenci
   expect(useCircuit.getState().recuperacao).toHaveLength(2)
 })
 it('flag false não muda a escolha por revisão quando todas as cópias têm envelope', async () => {
-  ambiente(envelope('navegador', 10, 9000), envelope('principal', 1, 99999), [{ texto: envelope('reserva', 20, 1), hora: 1 }], false)
+  ambiente(envelope('navegador', 10, 9000), envelope('principal', 1, 1), [{ texto: envelope('reserva', 20, 99999), hora: 1 }], false)
   const { useCircuit } = await import('../store')
   expect(useCircuit.getState().components.map(c => c.id)).toEqual(['reserva'])
   expect(useCircuit.getState().recuperacao).toBeNull()

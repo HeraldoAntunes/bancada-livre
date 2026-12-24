@@ -2,10 +2,12 @@
 // Janela "Sobre": versão, autoria, licença, privacidade, uso de IA e terceiros.
 // Visível dentro do próprio programa: quem recebe só o HTML também vê os créditos.
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { version } from '../../package.json'
 import bandeira from '../assets/bandeira-brasil.svg?raw'
 import { executarNaTela as cmd } from '../comandos'
+import { espacoDasGuardadas, versoesGuardadas } from '../state/store'
+import { horaDaCopia } from './JanelaRecuperacao'
 import { Marca } from './Marca'
 import { SOBRE } from './sobre'
 
@@ -13,6 +15,9 @@ import { SOBRE } from './sobre'
 const BANDEIRA = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(bandeira)}`
 
 export function AboutDialog({ onClose }: { onClose: () => void }) {
+  const [versoes, setVersoes] = useState(versoesGuardadas)
+  const espaco = espacoDasGuardadas()
+  const naPasta = espaco.pasta?.arquivos ?? 0
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
@@ -39,6 +44,37 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
           </button>
         </p>
         <p className="hint">Você tem a versão {version}. Compare com o número que aparece na página aberta.</p>
+
+        {(versoes.length > 0 || naPasta > 0) && (
+          <>
+            <h3>Versões guardadas</h3>
+            {versoes.length > 0 && <p className="hint">Versões do circuito que não abriram sozinhas ou não foram escolhidas. Abrir uma
+              troca a bancada; o Desfazer volta.</p>}
+            {espaco.muito && <p className="hint" role="status">Há muita coisa guardada, e nada é apagado sozinho. Se não precisar mais,
+              apague o que quiser.</p>}
+            <ul className="recuperacao-copias">
+              {versoes.map((v, indice) => (
+                <li key={indice}>
+                  <span>{horaDaCopia(v.hora)}: {v.componentes} peça{v.componentes === 1 ? '' : 's'} e {v.fios} fio{v.fios === 1 ? '' : 's'}</span>
+                  <button aria-label={`Abrir a versão guardada ${indice + 1}`}
+                    onClick={() => { cmd('recuperacao.abrir_guardada', { indice }); onClose() }}>Abrir esta versão</button>
+                  <button aria-label={`Apagar a versão guardada ${indice + 1}`}
+                    onClick={() => {
+                      if (!window.confirm('Apagar esta versão guardada? Não tem volta.')) return
+                      cmd('recuperacao.apagar_guardada', { indice })
+                      setVersoes(versoesGuardadas())
+                    }}>Apagar</button>
+                </li>
+              ))}
+            </ul>
+            {naPasta > 0 && (
+              <p className="hint">
+                Na pasta do programa há {naPasta} arquivo{naPasta === 1 ? '' : 's'} de cópias guardadas ({((espaco.pasta?.bytes ?? 0) / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB).{' '}
+                <button onClick={() => cmd('recuperacao.abrir_pasta')}>Abrir a pasta</button>
+              </p>
+            )}
+          </>
+        )}
 
         <dl className="about-list">
           <dt>Autor</dt>

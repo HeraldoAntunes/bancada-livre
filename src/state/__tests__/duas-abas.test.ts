@@ -103,3 +103,71 @@ it('a cópia à parte igual à automática não faz perguntar', async () => {
   expect(aba.getState().recuperacao).toBeNull()
   expect(aba.getState().components.map(c => c.id)).toEqual(['c1'])
 })
+
+// auditoria da 2.2.1-rc.5, F5-02: escolher uma versão apagava a outra, embora a janela dissesse que ela continuava guardada
+async function duasVersoes() {
+  const [aba1, aba2] = [await abrirAba(), await abrirAba()]
+  aba1.getState().addComponent('SWITCH', 100, 0)
+  await vi.advanceTimersByTimeAsync(401)
+  aba2.getState().addComponent('LED', 200, 0)
+  await vi.advanceTimersByTimeAsync(401)
+  return { reaberta: await abrirAba(), aba2 }
+}
+
+it.each([0, 1])('escolher a versão %i deixa a outra guardada, e ela abre de novo, também depois de reabrir', async (indice) => {
+  const { reaberta } = await duasVersoes()
+  const outra = [['LED', 'SWITCH'], ['LED', 'LED']][1 - indice]
+  reaberta.getState().escolherRecuperacao(indice)
+  await vi.advanceTimersByTimeAsync(2000)
+  reaberta.getState().addComponent('LED', 300, 0)
+  await vi.advanceTimersByTimeAsync(2000)
+  const depois = await abrirAba()
+  expect(depois.getState().recuperacao).toBeNull()          // a pergunta não volta
+  const { versoesGuardadas } = await import('../store')
+  expect(versoesGuardadas()).toHaveLength(1)
+  const antes = depois.getState().components
+  depois.getState().abrirVersaoGuardada(0)
+  expect(depois.getState().components.map(c => c.type).sort()).toEqual(outra)
+  depois.getState().undo()                                  // e o circuito de antes volta com o Desfazer
+  expect(depois.getState().components).toEqual(antes)
+  expect(() => depois.getState().abrirVersaoGuardada(7)).toThrow()
+})
+
+it('sem espaço para guardar a outra versão, nada é apagado e a falha aparece', async () => {
+  const { reaberta } = await duasVersoes()
+  const antes = [...dados.entries()].filter(([k]) => k.startsWith(AUTOSAVE))
+  vi.stubGlobal('localStorage', { ...armazenamento, get length() { return dados.size }, setItem: (k: string, v: string) => {
+    if (k.includes('copias-recuperadas')) throw new Error('QuotaExceededError')
+    dados.set(k, v)
+  } })
+  reaberta.getState().escolherRecuperacao(1)
+  await vi.advanceTimersByTimeAsync(401)
+  expect([...dados.entries()].filter(([k]) => k.startsWith(AUTOSAVE))).toEqual(antes)
+  expect(reaberta.getState().falhaSalvamento).not.toBe('')
+})
+
+it('a aba que continua aberta e grava depois da pergunta não perde a cópia dela', async () => {
+  const { reaberta, aba2 } = await duasVersoes()
+  aba2.getState().addComponent('LED', 400, 0)
+  await vi.advanceTimersByTimeAsync(401)
+  reaberta.getState().escolherRecuperacao(0)
+  await vi.advanceTimersByTimeAsync(401)
+  reaberta.getState().addComponent('SWITCH', 400, 0)
+  await vi.advanceTimersByTimeAsync(401)
+  expect([...dados.entries()].filter(([k]) => k.startsWith('simulador-portas:autosave-aba:')).map(([, v]) => tipos(v)))
+    .toContainEqual(['LED', 'LED', 'LED'])
+})
+
+it('versão guardada só sai da lista quando a pessoa apaga', async () => {
+  const { reaberta } = await duasVersoes()
+  reaberta.getState().escolherRecuperacao(0)
+  await vi.advanceTimersByTimeAsync(401)
+  const { versoesGuardadas, apagarVersaoGuardada, espacoDasGuardadas } = await import('../store')
+  expect(versoesGuardadas()).toHaveLength(1)
+  expect(espacoDasGuardadas().muito).toBe(false)
+  expect(() => apagarVersaoGuardada(3)).toThrow()
+  apagarVersaoGuardada(0)
+  expect(versoesGuardadas()).toEqual([])
+  dados.set('simulador-portas:copias-recuperadas', JSON.stringify(['x'.repeat(2_100_000)]))
+  expect(espacoDasGuardadas().muito).toBe(true)
+})

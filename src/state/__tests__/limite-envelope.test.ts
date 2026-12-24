@@ -1,7 +1,7 @@
 // Bancada Livre · © 2026 Heraldo Antunes · SPDX-License-Identifier: MIT
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const KEY = 'simulador-portas:autosave'
-const MAX = 2_000_000
+const MAX = 8_000_000
 function circuito(tamanho: number) {
   const base = { version: 1, components: [{ id: '', type: 'LED', x: 0, y: 0 }], wires: [] }
   base.components[0].id = 'a'.repeat(tamanho - JSON.stringify(base).length)

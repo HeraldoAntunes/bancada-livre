@@ -96,7 +96,7 @@ it('recupera reserva nativa mesmo quando o storage não existe', async () => {
 it('autosave respeita o teto da importação antes de analisar JSON e preserva a cópia recusada', async () => {
   vi.resetModules()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const grande = circuito('sentinel') + ' '.repeat(2_000_001)
+  const grande = circuito('sentinel') + ' '.repeat(32_000_001)
   const data = new Map([[KEY, grande]])
   vi.stubGlobal('localStorage', { getItem: (k: string) => data.get(k) ?? null,
     setItem: (k: string, v: string) => data.set(k, v) })

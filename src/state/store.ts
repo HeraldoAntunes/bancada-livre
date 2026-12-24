@@ -3,11 +3,14 @@
 // Histórico de undo/redo por snapshots; clock com tempo virtual.
 
 import { create } from 'zustand'
+import { lerLinhagem, marcaDe, novaLinha, planejar, repartir, type Linhagem, type Plano } from './linhagem'
 import { CHIPS, type ChipId } from '../engine/ics'
 import { allInputPins, allOutputPins } from '../engine/pins'
 import type { Gabarito } from '../engine/gabarito'
 import { acrescentar, amostrar, type Amostra } from '../engine/linhaDoTempo'
+import { propagationLevels } from '../engine/propagation'
 import { assentar } from '../engine/sequencial'
+import { simulate } from '../engine/simulate'
 import {
   bitsDe,
   bitsPermitidos,
@@ -20,6 +23,7 @@ import {
   SEQ_TYPES,
   SINK_TYPES,
   SOURCE_TYPES,
+  temRelogio,
   type Circuit,
   type CircuitComponent,
   type ComponentType,
@@ -218,9 +222,10 @@ interface Snapshot {
 }
 
 const HISTORY_MAX = 50
-// Teto do arquivo aberto: o maior exemplo tem ~3 KB; 2 milhões de caracteres sobram para
-// qualquer circuito de aula e barram arquivo errado ou malicioso antes do JSON.parse.
-export const MAX_JSON_CHARS = 2_000_000
+// Teto do circuito, sem contar o recuo do arquivo salvo: o maior exemplo tem ~3 KB; 8 milhões de caracteres sobram para
+// dezenas de milhares de peças e barram arquivo errado ou malicioso antes do JSON.parse. O Salvar e o salvamento
+// automático usam o mesmo teto: o que se salva abre de novo.
+export const MAX_JSON_CHARS = 8_000_000
 const AUTOSAVE_KEY = 'simulador-portas:autosave'
 export const COPIAS_RECUPERADAS_KEY = 'simulador-portas:copias-recuperadas'
 /** O armazenamento do navegador, ou null quando ele falta ou a política do site o bloqueia (aí até ler lança). */
@@ -244,7 +249,9 @@ const AVISO_OUTRA_ABA = 'Este circuito também foi gravado em outra aba. Para n�
 /** O texto da cópia automática que esta aba leu ao abrir ou gravou por último. */
 let conhecidoNoLocal: string | null = null
 /** Cópias de outras abas lidas ao abrir: saem depois que a cópia automática for gravada (já houve a escolha). */
-let abasLidas: string[] = []
+let abasLidas: { chave: string; texto: string }[] = []
+/** Versões que a pessoa não escolheu na pergunta: vão para as guardadas antes que a gravação passe por cima (F5-02). */
+let versoesPreteridas: string[] = []
 /** Onde fica guardado um salvamento que não pôde ser aberto, para não ser sobrescrito na primeira edição. */
 export const AUTOSAVE_RECUSADO_KEY = 'simulador-portas:autosave-recusado'
 /** Todas as cópias recusadas, em lista e sem repetir: uma abertura não apaga a cópia guardada por outra. */
@@ -259,25 +266,42 @@ const MAX_PASSOS_ATRASO = 400
 /** Tempo virtual (clockMs) até o qual o aviso de salto do relógio fica na tela. */
 let avisoRelogioAte = 0
 
+/**
+ * Quantas trocas houve entre dois momentos do tempo virtual, com `porSegundo` trocas por segundo. O nível de um CLOCK e a
+ * contagem de um COUNTER saem sempre do valor de agora mais as trocas que passaram, nunca de uma conta desde o começo: assim
+ * mudar a frequência, desfazer ou abrir um arquivo não muda o que já aconteceu nem dá uma borda a mais num flip-flop.
+ */
+function trocas(deMs: number, ateMs: number, porSegundo: number): number {
+  // a folga absorve o arredondamento: meio período exato é sempre uma troca
+  const ate = (ms: number) => Math.floor((ms / 1000) * porSegundo + 1e-6)
+  return ate(ateMs) - ate(deMs)
+}
+
 /** Um passo do tempo virtual: nível de cada CLOCK e contagem de cada COUNTER em clockMs + deltaMs. */
 function avancar(s: CircuitStore, deltaMs: number): Partial<CircuitStore> {
   const clockMs = s.clockMs + deltaMs
   let changed = false
   const components = s.components.map((c) => {
+    if (c.type !== 'COUNTER' && c.type !== 'CLOCK') return c
+    const freq = c.freq ?? 1
     if (c.type === 'COUNTER') {
       // conta um a cada período e volta a 0 depois do último valor
-      const n = Math.floor((clockMs / 1000) * (c.freq ?? 1)) % 2 ** bitsDe(c)
+      const n = ((c.contagem ?? 0) + trocas(s.clockMs, clockMs, freq)) % 2 ** bitsDe(c)
       if (n === (c.contagem ?? 0)) return c
       changed = true
       return { ...c, contagem: n }
     }
-    if (c.type !== 'CLOCK') return c
-    const st = (Math.floor((clockMs / 1000) * (c.freq ?? 1) * 2) % 2) as 0 | 1
-    if (st === (c.state ?? 0)) return c
+    if (trocas(s.clockMs, clockMs, freq * 2) % 2 === 0) return c
     changed = true
-    return { ...c, state: st }
-  })
+    return { ...c, state: c.state === 1 ? 0 : 1 }
+  }) as CircuitComponent[]
   return changed ? { clockMs, components } : { clockMs }
+}
+
+/** Um CLOCK ou COUNTER novo entra no passo do que já estiver na mesma frequência: os dois andam juntos. */
+function noPassoDosOutros(components: CircuitComponent[], type: 'CLOCK' | 'COUNTER'): Partial<CircuitComponent> {
+  const outro = components.find((c) => c.type === type && (c.freq ?? 1) === 1)
+  return type === 'CLOCK' ? { freq: 1, state: outro?.state ?? 0 } : { bits: 2, freq: 1, contagem: (outro?.contagem ?? 0) % 4 }
 }
 
 /** A camada nativa entrega os bytes de todas as cópias; a página decide qual circuito é válido e mais novo. */
@@ -286,6 +310,16 @@ interface ProgramaWindows {
   __BANCADA_CIRCUITO_HORA__?: number
   __BANCADA_PERGUNTAR_MIGRACAO__?: boolean
   __BANCADA_REVISOES_REINICIADAS__?: { original: string; envelope: string }[]
+  /** O arquivo principal existe e não pôde ser lido (estragado, ou preso por outro programa). */
+  __BANCADA_PRINCIPAL_PULADA__?: boolean
+  /** Alguma cópia do programa estava presa por outro programa e não foi lida: pode ser mais nova que a aberta. */
+  __BANCADA_COPIA_PRESA__?: boolean
+  /** Há cópia cortada fora do principal: só importa se nada mais abrir. */
+  __BANCADA_COPIA_CORTADA__?: boolean
+  /** A marca deste computador e desta pasta (linhagem.ts). */
+  __BANCADA_LUGAR__?: string
+  /** O que já há em `copias-preservadas`: nada sai de lá sozinho. */
+  __BANCADA_PRESERVADAS__?: { arquivos: number; bytes: number }
   __BANCADA_RESERVAS__?: { texto: string; hora?: number; origem?: string }[]
   __TAURI__?: { core: { invoke: (comando: string, args?: Record<string, unknown>) => Promise<unknown> } }
 }
@@ -294,16 +328,26 @@ interface MetadadosSalvamento { hora: number; revisao: number }
 
 /** Espaço limitado para os dois inteiros e a chave do envelope, sem reduzir o teto do circuito. */
 const MAX_METADADOS_CHARS = 128
-const ERRO_TAMANHO = 'Arquivo grande demais para ser um circuito (limite de 2 milhões de caracteres).'
-function lerDadosCircuito(texto: string): Circuit & { salvamento?: MetadadosSalvamento } {
-  if (texto.length > MAX_JSON_CHARS + MAX_METADADOS_CHARS ||
-      (texto.length > MAX_JSON_CHARS && !texto.includes('"salvamento"'))) throw new Error(ERRO_TAMANHO)
-  const data = JSON.parse(texto) as Circuit & { salvamento?: MetadadosSalvamento }
+/** Duas listas de 24 aberturas, com folga (linhagem.ts). */
+const MAX_LINHAGEM_CHARS = 4096
+const ERRO_TAMANHO = 'Arquivo grande demais para ser um circuito (limite de 8 milhões de caracteres).'
+type CircuitoGuardado = Circuit & { salvamento?: MetadadosSalvamento; linhagem?: Linhagem }
+function lerDadosCircuito(texto: string): CircuitoGuardado {
+  // o Salvar grava com recuo: num arquivo grande, conta só o que não é espaço, sem fazer o JSON.parse de um enorme
+  let tamanho = texto.length
+  if (tamanho > MAX_JSON_CHARS * 4) throw new Error(ERRO_TAMANHO)
+  if (tamanho > MAX_JSON_CHARS) tamanho = texto.replace(/\s+/g, '').length
+  if (tamanho > MAX_JSON_CHARS + MAX_METADADOS_CHARS + MAX_LINHAGEM_CHARS ||
+      (tamanho > MAX_JSON_CHARS && !texto.includes('"salvamento"'))) throw new Error(ERRO_TAMANHO)
+  const data = JSON.parse(texto) as CircuitoGuardado
   if (!data || !Array.isArray(data.components) || !Array.isArray(data.wires)) {
     throw new Error('Arquivo inválido: faltam "components" e "wires".')
   }
   const acrescimo = data.salvamento === undefined ? 0 : JSON.stringify({ salvamento: data.salvamento }).length - 1
-  if (acrescimo > MAX_METADADOS_CHARS || texto.length - acrescimo > MAX_JSON_CHARS) throw new Error(ERRO_TAMANHO)
+  const daLinhagem = data.linhagem === undefined ? 0 : JSON.stringify({ linhagem: data.linhagem }).length - 1
+  if (acrescimo > MAX_METADADOS_CHARS || daLinhagem > MAX_LINHAGEM_CHARS || tamanho - acrescimo - daLinhagem > MAX_JSON_CHARS) {
+    throw new Error(ERRO_TAMANHO)
+  }
   const meta = data.salvamento
   if (meta !== undefined && (!meta || !Number.isSafeInteger(meta.hora) || meta.hora < 0 ||
       !Number.isSafeInteger(meta.revisao) || meta.revisao < 0)) throw new Error('Arquivo inválido: metadados de salvamento.')
@@ -323,8 +367,9 @@ interface PlanoMigracao {
 }
 interface CandidatoRecuperacao {
   nativa: boolean
+  aba?: string
   texto: string
-  data: Circuit & { salvamento?: MetadadosSalvamento }
+  data: CircuitoGuardado
   origem: string
   hora: number
 }
@@ -343,7 +388,93 @@ function conteudoCanonico(valor: unknown): unknown {
     Object.entries(valor).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => [k, conteudoCanonico(v)]))
   return valor
 }
+const conteudoDe = (c: Pick<Circuit, 'components' | 'wires'>) =>
+  JSON.stringify(conteudoCanonico({ components: c.components, wires: c.wires }))
+/** O id desta abertura, com relógio e sorteio: não se repete em outra pasta nem em outro computador. */
+const novoId = () => Date.now().toString(36) + '-' + Array.from({ length: 2 }, () => Math.random().toString(36).slice(2, 10)).join('')
+/** A linha desta abertura (linhagem.ts): cada gravação avança `n`. */
+/** Onde esta cópia do programa guarda as coisas. No navegador, o armazenamento não sai do lugar sozinho. */
+const lugar = () => programa().__BANCADA_LUGAR__ ?? (programa().__TAURI__ ? '' : 'navegador')
+let linha: Linhagem = novaLinha(novoId(), undefined, [], false, lugar())
+let abriuSemLer = false
+const comparavel = (c: CandidatoRecuperacao) => ({ copia: c, texto: c.texto, conteudo: conteudoDe(c.data), hora: c.hora,
+  revisao: c.data.salvamento?.revisao, linhagem: lerLinhagem(c.data.linhagem, lugar()), separada: c.aba !== undefined,
+  daJanela: !c.nativa && c.aba === undefined })
+const seguirDe = (aberta: CandidatoRecuperacao | undefined) => {
+  linha = novaLinha(novoId(), aberta && comparavel(aberta), copiasRecuperacao.map(comparavel), abriuSemLer, lugar())
+}
 const horaInformativa = (hora: number | undefined) => Number.isSafeInteger(hora) && hora! >= 0 ? hora! : 0
+
+/**
+ * Circuito como a cópia automática o traz para a bancada. Ela não guarda o nível do CLOCK nem a contagem (ver
+ * `textoDoAutosave`), que recomeçam em 0: o último nível visto por cada flip-flop também sai, senão um clock fechado em 1
+ * viraria uma borda de descida ao reabrir, e a memória mudaria sozinha.
+ */
+function daCopiaAutomatica(data: Circuit): Snapshot {
+  const semNivel = data.components.some((c) =>
+    (c.type === 'CLOCK' && c.state === undefined) || (c.type === 'COUNTER' && c.contagem === undefined))
+  if (!semNivel) return { components: data.components, wires: data.wires }
+  return {
+    components: data.components.map((c) => {
+      if (c.clkVisto === undefined && c.clksVistos === undefined) return c
+      const copia = { ...c }
+      delete copia.clkVisto
+      delete copia.clksVistos
+      return copia
+    }),
+    wires: data.wires,
+  }
+}
+
+/** Faz as contas que a tela faz ao abrir. Um circuito que as quebre não entra na bancada; devolve o motivo, ou null. */
+function quebraASimulacao(data: Circuit): string | null {
+  try {
+    const { components } = assentar(data.components, data.wires)
+    simulate(components, data.wires)
+    propagationLevels(components, data.wires)
+    return null
+  } catch (e) {
+    return `Não foi possível simular este circuito: ${String(e instanceof Error ? e.message : e)}`
+  }
+}
+
+/** Marcada pela tela de erro: a abertura seguinte deixa todas as cópias guardadas e começa com a bancada vazia. */
+export const ABRIR_VAZIA_KEY = 'bancada-livre:abrir-vazia'
+function pediramBancadaVazia(): boolean {
+  try {
+    if (sessionStorage.getItem(ABRIR_VAZIA_KEY) !== '1') return false
+    sessionStorage.removeItem(ABRIR_VAZIA_KEY)
+    return true
+  } catch {
+    return false
+  }
+}
+const AVISO_ABRIU_VAZIA = 'O circuito guardado automaticamente não pôde ser aberto, e a bancada começou vazia. '
+const AVISO_ABRIU_ANTERIOR = 'A cópia mais nova do circuito não pôde ser aberta, e a bancada abriu uma anterior: ' +
+  'confira as últimas mudanças. '
+const AVISO_AINDA_PRESA = 'Uma cópia segue presa por outro programa e não foi lida: ela continua guardada neste computador.'
+const AVISO_PRESA_NA_PERGUNTA = 'Além destas, há uma cópia do circuito presa por outro programa, que não pôde ser lida e não aparece ' +
+  'na lista. Ela não foi apagada e continua guardada neste computador.'
+const AVISO_CORTADA_NA_PERGUNTA = 'Além destas, há uma cópia do circuito que não pôde ser aberta. '
+const quando = (hora: number) => hora > 0 && Number.isFinite(new Date(hora).getTime())
+  ? `de ${new Date(hora).toLocaleString('pt-BR')}` : 'sem data'
+const avisoCopiaPresa = (aberta: number) => `A bancada abriu o circuito ${quando(aberta)}. Uma cópia do circuito estava presa por ` +
+  'outro programa e não foi lida ao abrir: confira as últimas mudanças. Ela não foi apagada e continua guardada neste computador.'
+/** As duas versões, com a data de cada uma, e onde está a que não abriu. */
+function avisoOutraVersao(aberta: CandidatoRecuperacao, outras: CandidatoRecuperacao[], onde: string) {
+  const outra = [...outras].sort((a, b) => b.hora - a.hora)[0]
+  const revisao = (c: CandidatoRecuperacao) => c.data.salvamento?.revisao ?? 0
+  const maisNova = outra.hora > aberta.hora && revisao(outra) > revisao(aberta)
+  return `A bancada abriu o circuito ${quando(aberta.hora)}. ` +
+    (outras.length === 1 ? `Há outra versão, ${quando(outra.hora)}, que` : `Há outras ${outras.length} versões. A mais nova, ${quando(outra.hora)},`) +
+    (comparavel(aberta).linhagem?.semLer ? ' antes estava presa por outro programa. ' : ' não é a continuação desta. ') +
+    (maisNova ? 'Ela é mais nova que a que abriu: confira se não é a que você quer. ' : '') + onde
+}
+const FICOU_GUARDADA = 'A cópia que não abriu ficou guardada neste computador.'
+const NAO_COUBE = 'Não foi possível guardar à parte a cópia que não abriu: a próxima gravação automática passa por cima dela.'
+let avisoAoAbrir = ''
+/** Cópias do programa que a página recusou: vão com a primeira gravação, para o programa guardar os bytes antes. */
+let recusadasDoPrograma: string[] = []
 
 /** Com legado divergente, o Rust pode autorizar o principal válido; nos demais casos a pessoa escolhe. */
 function loadAutosave(): Snapshot {
@@ -380,10 +511,12 @@ function loadAutosave(): Snapshot {
   }
   const validos: CandidatoRecuperacao[] = []
   let temAba = false
-  for (const { aba, ...candidato } of lista) {
+  const vazia = pediramBancadaVazia()
+  for (const candidato of lista) {
+    const { aba } = candidato
     try {
       let data = lerDadosCircuito(candidato.texto)
-      const err = validateCircuit(data)
+      const err = validateCircuit(data) ?? (vazia ? 'a pessoa pediu a bancada vazia' : quebraASimulacao(data))
       if (err) throw new Error(err)
       if (!candidato.nativa) {
         // O registro durável distingue uma revisão aposentada de uma cópia realmente mais nova.
@@ -402,66 +535,144 @@ function loadAutosave(): Snapshot {
       }
       revisaoAutosave = Math.max(revisaoAutosave, data.salvamento?.revisao ?? 0)
       validos.push({ ...candidato, data, hora: data.salvamento?.hora ?? horaInformativa(candidato.hora) })
-      if (aba) { abasLidas.push(aba); temAba = true }
+      if (aba) { abasLidas.push({ chave: aba, texto: candidato.texto }); temAba = true }
     } catch (e) {
       recusados.push({ texto: candidato.texto, motivo: String(e) })
+      if (candidato.nativa) recusadasDoPrograma.push(candidato.texto)
     }
   }
   copiasRecuperacao = validos
   // antes de qualquer saída, também a que vai direto para a pergunta de recuperação
-  if (recusados.length) guardarRecusados(recusados)
+  // as do programa são guardadas por ele antes da primeira gravação, que não acontece sem isso
+  const guardou = !recusados.length || guardarRecusados(recusados) ||
+    recusados.every(r => lista.some(c => c.nativa && c.texto === r.texto))
+  const destino = guardou ? FICOU_GUARDADA : NAO_COUBE
+  // a cópia principal é a do arquivo, no programa, e a do navegador, no HTML
+  const noPrograma = p.__TAURI__ !== undefined || p.__BANCADA_CIRCUITO__ !== undefined
+  const principalPerdida = p.__BANCADA_PRINCIPAL_PULADA__ === true ||
+    recusados.some(r => r.texto === (noPrograma ? p.__BANCADA_CIRCUITO__ : local))
   const temLegado = validos.some(c => c.data.salvamento === undefined)
   reiniciarRevisao = revisaoAutosave === Number.MAX_SAFE_INTEGER
   precisaMigrar = temLegado || reiniciarRevisao
-  let principalSilencioso: CandidatoRecuperacao | undefined
-  if ((temLegado || temAba) && validos.length > 1) {
-    const conteudos = new Set(validos.map(c => JSON.stringify(conteudoCanonico({
-      components: c.data.components, wires: c.data.wires,
-    }))))
-    if (conteudos.size > 1) {
-      // versão de outra aba diferente da automática: a pessoa escolhe, nunca em silêncio
-      if (p.__BANCADA_PERGUNTAR_MIGRACAO__ === false && !temAba) {
-        principalSilencioso = validos.find(c => c.nativa && c.texto === p.__BANCADA_CIRCUITO__)
-      }
-      if (!principalSilencioso) {
-        opcoesRecuperacao = validos.map(c => ({
-          origem: c.origem, hora: c.hora, componentes: c.data.components.length, fios: c.data.wires.length,
-        }))
-        return empty
-      }
-    }
+  abriuSemLer = p.__BANCADA_COPIA_PRESA__ === true
+  const copias = validos.map(comparavel)
+  // formato antigo, sem revisão, ainda na frente: o Rust diz se o principal pode abrir sem pergunta (regra de 30/10/2026)
+  const plano = planejar(copias, p.__BANCADA_PERGUNTAR_MIGRACAO__ === false && !temAba && temLegado
+    ? copias.find(c => c.copia.nativa && c.texto === p.__BANCADA_CIRCUITO__) : undefined)
+  if (plano.perguntar.length) {
+    // os índices da pergunta são os da lista: as opções vêm primeiro
+    const opcoes = plano.perguntar.map(c => c.copia)
+    copiasRecuperacao = [...opcoes, ...validos.filter(c => !opcoes.includes(c))]
+    opcoesRecuperacao = opcoes.map(c => ({
+      origem: c.origem, hora: c.hora, componentes: c.data.components.length, fios: c.data.wires.length,
+    }))
+    if (abriuSemLer) avisoAoAbrir = AVISO_PRESA_NA_PERGUNTA
+    else if (principalPerdida) avisoAoAbrir = AVISO_CORTADA_NA_PERGUNTA + destino
+    return empty
   }
-  const escolha = principalSilencioso?.data ?? [...validos].sort((a, b) =>
-    (b.data.salvamento?.revisao ?? 0) - (a.data.salvamento?.revisao ?? 0) ||
-    (b.data.salvamento?.hora ?? 0) - (a.data.salvamento?.hora ?? 0))[0]?.data
-  if (!escolha) return empty
+  if (!plano.abre) {
+    seguirDe(undefined)
+    if (recusados.length || principalPerdida || abriuSemLer || p.__BANCADA_COPIA_CORTADA__) avisoAoAbrir = AVISO_ABRIU_VAZIA + destino
+    return empty
+  }
+  const aberta = plano.abre.copia, escolha = aberta.data
+  seguirDe(aberta)
+  const onde = guardarVersoes(plano)
+  const outras = plano.guardar.filter(g => g.avisar).map(g => g.copia.copia)
+  if (outras.length) {
+    avisoAoAbrir = avisoOutraVersao(aberta, outras, onde) + (abriuSemLer ? ' ' + AVISO_AINDA_PRESA : '')
+  } else if (abriuSemLer) {
+    avisoAoAbrir = avisoCopiaPresa(aberta.hora)
+  } else if (principalPerdida && !(noPrograma && validos.some(c => !c.nativa && c.data === escolha))) {
+    // no programa, a cópia do navegador é tão nova quanto a do arquivo: aberta ela, nada ficou para trás
+    avisoAoAbrir = AVISO_ABRIU_ANTERIOR + destino
+  }
   bumpCounter([...escolha.components.map((c) => c.id), ...escolha.wires.map((w) => w.id)])
-  return { components: escolha.components, wires: escolha.wires }
+  return daCopiaAutomatica(escolha)
+}
+
+/**
+ * Guarda o que o plano manda guardar, antes que a gravação passe por cima: a lista do navegador (Versões guardadas) recebe as que
+ * a pessoa precisa conhecer e as que só existem no navegador; as do programa, e a da janela, vão também com a primeira gravação,
+ * para o Rust pôr em `copias-preservadas`. Devolve onde achá-las.
+ */
+function guardarVersoes(plano: Plano<ReturnType<typeof comparavel>>): string {
+  const noPrograma = programa().__TAURI__ !== undefined
+  if (noPrograma) recusadasDoPrograma.push(...plano.guardar.map(g => g.copia.texto))
+  const naLista = plano.guardar.filter(g => g.avisar || !g.copia.copia.nativa).map(g => g.copia)
+  const local = armazenamentoAcessivel()
+  try {
+    if (local) {
+      if (naLista.length) acrescentarNaLista(local, COPIAS_RECUPERADAS_KEY, naLista.map(c => c.texto))
+      return 'Para abrir a outra: Sobre, Versões guardadas.'
+    }
+  } catch (e) {
+    console.warn('Bancada Livre: a outra versão não coube no armazenamento do navegador.', e)
+    // a que só existe no navegador precisa ser guardada antes que a gravação passe por cima dela
+    versoesPreteridas = naLista.filter(c => !c.copia.nativa).map(c => c.texto)
+  }
+  return 'A outra fica guardada na pasta copias-preservadas do programa.'
 }
 
 /**
  * Salvamentos automáticos que não abriram: guarda à parte e avisa no console, em vez de perder em silêncio. A lista
- * soma as cópias de todas as aberturas (sem repetir); a chave antiga fica com a mais recente.
+ * soma as cópias de todas as aberturas (sem repetir); a chave antiga fica com a mais recente. `true`: a lista guardou
+ * todas (quem avisa a pessoa só pode prometer isso então, F5-03).
  */
-function guardarRecusados(lista: { texto: string; motivo: string }[]) {
-  for (const r of lista) {
-    console.warn(`Bancada Livre: o circuito salvo não pôde ser aberto (${r.motivo}); cópia guardada em ${AUTOSAVE_RECUSADOS_KEY}.`)
-  }
+function guardarRecusados(lista: { texto: string; motivo: string }[]): boolean {
+  for (const r of lista) console.warn(`Bancada Livre: o circuito salvo não pôde ser aberto (${r.motivo}).`)
+  let guardou = false
   try {
-    const anterior = localStorage.getItem(AUTOSAVE_RECUSADOS_KEY)
-    let existentes: string[] = []
-    if (anterior) {
-      try {
-        const salvo: unknown = JSON.parse(anterior)
-        existentes = Array.isArray(salvo) && salvo.every(c => typeof c === 'string') ? salvo : [anterior]
-      } catch { existentes = [anterior] }
-    }
-    localStorage.setItem(AUTOSAVE_RECUSADOS_KEY, JSON.stringify([...new Set([...existentes, ...lista.map(r => r.texto)])]))
+    acrescentarNaLista(localStorage, AUTOSAVE_RECUSADOS_KEY, lista.map(r => r.texto))
+    guardou = true
     localStorage.setItem(AUTOSAVE_RECUSADO_KEY, lista[lista.length - 1].texto)
   } catch (e) {
     console.warn('Bancada Livre: não foi possível guardar a cópia do circuito salvo.', e)
   }
+  return guardou
 }
+
+/** Lista de cópias do armazenamento do navegador; um valor que não seja lista entra inteiro, como uma cópia. */
+function lerLista(local: Storage, chave: string): string[] {
+  const salvo = local.getItem(chave)
+  if (!salvo) return []
+  try {
+    const lista: unknown = JSON.parse(salvo)
+    return Array.isArray(lista) && lista.every(c => typeof c === 'string') ? lista : [salvo]
+  } catch { return [salvo] }
+}
+/** Soma cópias à lista, sem repetir. Lança se não couber, e a lista de antes fica como estava. */
+function acrescentarNaLista(local: Storage, chave: string, textos: string[]) {
+  local.setItem(chave, JSON.stringify([...new Set([...lerLista(local, chave), ...textos])]))
+}
+
+/** As versões guardadas em `copias-recuperadas` que ainda abrem, da mais nova para a mais antiga. */
+function lerVersoesGuardadas() {
+  const local = armazenamentoAcessivel()
+  return (local ? lerLista(local, COPIAS_RECUPERADAS_KEY) : []).flatMap((texto) => {
+    try {
+      const data = lerDadosCircuito(texto)
+      return validateCircuit(data) ?? quebraASimulacao(data) ? [] : [{ texto, data, hora: data.salvamento?.hora ?? 0 }]
+    } catch { return [] }
+  }).sort((a, b) => b.hora - a.hora)
+}
+/** Tira da lista do navegador uma das `versoesGuardadas`: só a pessoa decide, e a lista nunca encolhe sozinha. */
+export function apagarVersaoGuardada(indice: number) {
+  const local = armazenamentoAcessivel(), versao = lerVersoesGuardadas()[indice]
+  if (!local || !versao) throw new Error('Escolha uma das versões guardadas.')
+  local.setItem(COPIAS_RECUPERADAS_KEY, JSON.stringify(lerLista(local, COPIAS_RECUPERADAS_KEY).filter((t) => t !== versao.texto)))
+}
+/** A partir daqui a janela Sobre avisa que há muita coisa guardada. O navegador guarda uns 5 milhões de caracteres ao todo. */
+const MUITO_NO_NAVEGADOR = 2_000_000
+const MUITO_NA_PASTA = { arquivos: 200, bytes: 50_000_000 }
+export function espacoDasGuardadas() {
+  const local = armazenamentoAcessivel(), pasta = programa().__BANCADA_PRESERVADAS__
+  const navegador = local ? (local.getItem(COPIAS_RECUPERADAS_KEY)?.length ?? 0) : 0
+  return { navegador, pasta, muito: navegador > MUITO_NO_NAVEGADOR ||
+    (!!pasta && (pasta.arquivos > MUITO_NA_PASTA.arquivos || pasta.bytes > MUITO_NA_PASTA.bytes)) }
+}
+export const versoesGuardadas = (): CopiaRecuperacao[] => lerVersoesGuardadas().map(({ data, hora }) => ({
+  origem: 'Versão guardada', hora, componentes: data.components.length, fios: data.wires.length }))
 
 function loadShowNames(): boolean {
   try {
@@ -477,6 +688,8 @@ export interface CircuitStore {
   recuperacao: CopiaRecuperacao[] | null
   avisoRecuperacao: string
   escolherRecuperacao: (indice: number) => void
+  /** Põe na bancada uma das `versoesGuardadas` (o Desfazer volta). */
+  abrirVersaoGuardada: (indice: number) => void
   components: CircuitComponent[]
   wires: Wire[]
   selectedId: string | null
@@ -564,17 +777,33 @@ export interface CircuitStore {
   loadJSON: (text: string) => string | null
 }
 
+/**
+ * O tempo está passando: há CLOCK ou contador na bancada e o relógio não está pausado. O botão sozinho (`clockRunning`) nasce
+ * ligado e não diz nada num circuito sem relógio, onde nem aparece para a pessoa pausar.
+ */
+export const relogioRodando = (s: Pick<CircuitStore, 'components' | 'clockRunning'>) =>
+  s.clockRunning && temRelogio(s.components)
+
 export const useCircuit = create<CircuitStore>()((set, get) => ({
   recuperacao: opcoesRecuperacao,
-  avisoRecuperacao: reiniciarRevisao ? AVISO_CONTAGEM : '',
+  avisoRecuperacao: reiniciarRevisao ? AVISO_CONTAGEM : avisoAoAbrir,
   escolherRecuperacao: (indice) => {
-    if (!get().recuperacao || !Number.isInteger(indice) || !copiasRecuperacao[indice]) {
+    if (!Number.isInteger(indice) || !get().recuperacao?.[indice]) {
       throw new Error('Escolha uma das versões apresentadas.')
     }
     const { data } = copiasRecuperacao[indice]
+    const copias = copiasRecuperacao.map(comparavel)
+    guardarVersoes(repartir(copias, copias[indice]))
+    seguirDe(copiasRecuperacao[indice])
     bumpCounter([...data.components.map(c => c.id), ...data.wires.map(w => w.id)])
-    set(s => ({ components: data.components, wires: data.wires, recuperacao: null,
+    set(s => ({ ...daCopiaAutomatica(data), recuperacao: null,
       past: [], future: [], selectedId: null, carregamentos: s.carregamentos + 1 }))
+  },
+  abrirVersaoGuardada: (indice) => {
+    const versao = lerVersoesGuardadas()[indice]
+    if (get().recuperacao || !versao) throw new Error('Escolha uma das versões guardadas.')
+    const { components, wires } = daCopiaAutomatica(versao.data)
+    get().loadCircuit(components, wires)
   },
   components: initial.components,
   wires: initial.wires,
@@ -686,8 +915,7 @@ export const useCircuit = create<CircuitStore>()((set, get) => ({
           ...(type === 'DISPLAY' ? { mode: 'bcd' as const } : {}),
           ...(type === 'DIP_SWITCH' ? { bits: 4, estados: [0, 0, 0, 0] as (0 | 1)[] } : {}),
           ...(type === 'LED_BAR' ? { bits: 4 } : {}),
-          ...(type === 'CLOCK' ? { freq: 1 } : {}),
-          ...(type === 'COUNTER' ? { bits: 2, freq: 1, contagem: 0 } : {}),
+          ...(type === 'CLOCK' || type === 'COUNTER' ? noPassoDosOutros(s.components, type) : {}),
           ...(type === 'IC' ? { chip: chip ?? '7400' } : {}),
         },
       ],
@@ -884,7 +1112,7 @@ export const useCircuit = create<CircuitStore>()((set, get) => ({
 
   setClockRunning: (running) => set({ clockRunning: running }),
 
-  // Tempo virtual: estado do clock = função de clockMs e da frequência. Um atraso maior que meio período (aba em
+  // Tempo virtual: cada CLOCK e COUNTER anda pelas trocas que passaram (ver `trocas`). Um atraso maior que meio período (aba em
   // segundo plano, programa ocupado) é dividido em passos menores, e cada passo assenta os flip-flops: assim
   // nenhuma borda se perde. Só o que passar de MAX_PASSOS_ATRASO passos anda num salto só, para não travar a tela
   // recuperando o tempo; nesse caso a barra de baixo avisa que o relógio pulou.
@@ -935,6 +1163,7 @@ export const useCircuit = create<CircuitStore>()((set, get) => ({
     set((s) => ({
       components,
       wires,
+      oscilando: false,
       selectedId: null,
       editandoId: null,
       carregamentos: s.carregamentos + 1,
@@ -951,7 +1180,9 @@ export const useCircuit = create<CircuitStore>()((set, get) => ({
       components,
       wires,
     }
-    return JSON.stringify(circuit, null, 2)
+    // com recuo, para quem abre o arquivo num editor; num circuito enorme, sem, para caber no que o Abrir lê
+    const comRecuo = JSON.stringify(circuit, null, 2)
+    return comRecuo.length > MAX_JSON_CHARS ? JSON.stringify(circuit) : comRecuo
   },
 
   loadJSON: (text) => {
@@ -959,7 +1190,7 @@ export const useCircuit = create<CircuitStore>()((set, get) => ({
       const data = lerDadosCircuito(text)
       // Valida ANTES do checkpoint do loadCircuit — dados ruins não podem
       // nem derrubar o render nem poluir o histórico de undo.
-      const err = validateCircuit(data)
+      const err = validateCircuit(data) ?? quebraASimulacao(data)
       if (err) return err
       revisaoAutosave = Math.max(revisaoAutosave, data.salvamento?.revisao ?? 0)
       if (data.salvamento?.revisao === Number.MAX_SAFE_INTEGER && !copiasRecuperacao.some(c => c.texto === text)) {
@@ -981,37 +1212,43 @@ idsEmUso = () => {
 // Elementos de memória: a cada mudança do circuito (chave, clock, fio novo), procura as bordas do clock e atualiza
 // o estado dos flip-flops até tudo parar de mudar. Não é passo do Desfazer: é o circuito reagindo.
 // A marca de oscilação vale até a próxima mudança feita fora do assentamento.
-let vindoDoAssentar = false
+let assentando = false
 useCircuit.subscribe((s, antes) => {
-  if (!emSimulacao && !vindoDoAssentar && (s.components !== antes.components || s.wires !== antes.wires)) {
+  if (!emSimulacao && !assentando && (s.components !== antes.components || s.wires !== antes.wires)) {
     revisaoConteudo++
   }
 })
-useCircuit.subscribe((s, antes) => {
-  if (s.components === antes.components && s.wires === antes.wires) return
-  const veio = vindoDoAssentar
-  vindoDoAssentar = false
+/** Elementos que oscilaram e ainda não saíram do estado indefinido: enquanto houver um, e os fios forem os mesmos, o aviso
+ * fica. */
+let aindaIndefinidos = new Set<string>()
+let fiosDaOscilacao: Wire[] = []
+const temX = (c: CircuitComponent) => c.q === 'X' || (c.estadoCi?.includes('X') ?? false)
+
+/** Assenta uma vez por mudança: a resposta do próprio assentamento não volta a chamá-lo. */
+function assentarBancada() {
+  const s = useCircuit.getState()
   const { components, oscilando } = assentar(s.components, s.wires)
-  const osc = oscilando.size > 0 || (veio && s.oscilando)
-  if (components !== s.components) {
-    vindoDoAssentar = true
-    useCircuit.setState({ components, oscilando: osc })
-    return
-  }
-  if (osc !== s.oscilando) useCircuit.setState({ oscilando: osc })
+  const antes = s.oscilando && fiosDaOscilacao === s.wires ? aindaIndefinidos : new Set<string>()
+  fiosDaOscilacao = s.wires
+  aindaIndefinidos = new Set(components.filter((c) => oscilando.has(c.id) || (antes.has(c.id) && temX(c))).map((c) => c.id))
+  const osc = aindaIndefinidos.size > 0
+  if (components === s.components && osc === s.oscilando) return
+  assentando = true
+  try {
+    useCircuit.setState(components === s.components ? { oscilando: osc } : { components, oscilando: osc })
+  } finally { assentando = false }
+}
+useCircuit.subscribe((s, antes) => {
+  if (assentando || (s.components === antes.components && s.wires === antes.wires)) return
+  assentarBancada()
   // circuito assentado: com a linha do tempo aberta, vira uma amostra (só se algum sinal mudou)
-  if (s.linhaAtiva) {
-    const linhaDoTempo = acrescentar(s.linhaDoTempo, amostrar(s.components, s.wires))
-    if (linhaDoTempo !== s.linhaDoTempo) useCircuit.setState({ linhaDoTempo })
+  const { linhaAtiva, linhaDoTempo, components, wires } = useCircuit.getState()
+  if (linhaAtiva) {
+    const nova = acrescentar(linhaDoTempo, amostrar(components, wires))
+    if (nova !== linhaDoTempo) useCircuit.setState({ linhaDoTempo: nova })
   }
 })
-{
-  const { components, oscilando } = assentar(useCircuit.getState().components, useCircuit.getState().wires)
-  if (components !== useCircuit.getState().components) {
-    vindoDoAssentar = true
-    useCircuit.setState({ components, oscilando: oscilando.size > 0 })
-  }
-}
+assentarBancada()
 
 /**
  * Texto do salvamento automático. O nível de cada CLOCK e a contagem de cada COUNTER saem dele: são do tempo
@@ -1105,12 +1342,12 @@ if (typeof window !== 'undefined') {
           }
           const revisao = reiniciarRevisao && !reinicioIniciado ? 1 : revisaoAutosave + 1
           preparado = { circuito: texto, envelope: JSON.stringify({
-            ...JSON.parse(texto), salvamento: { hora: Date.now(), revisao },
+            ...JSON.parse(texto), salvamento: { hora: Date.now(), revisao }, linhagem: { ...linha, n: ++linha.n },
           }) }
           if (precisaMigrar) preparado.migracao = {
             texto: preparado.envelope,
             copias: copiasRecuperacao.map(c => ({
-              original: c.texto, envelope: JSON.stringify({ ...c.data,
+              original: c.texto, envelope: JSON.stringify({ ...c.data, linhagem: comparavel(c).linhagem ?? { id: marcaDe(c)[0], n: 0, veio: [] },
                 salvamento: reiniciarRevisao ? { hora: c.hora, revisao: 0 } : c.data.salvamento ?? { hora: c.hora, revisao: 0 } }),
             })),
             reiniciarRevisao,
@@ -1140,17 +1377,7 @@ if (typeof window !== 'undefined') {
         try {
           if (copiasRecuperacao.some(c => c.nativa)) throw new Error('A ponte do programa não está disponível para migrar as cópias.')
           if (!guardouOriginaisWeb) {
-            const anterior = localStorage.getItem(COPIAS_RECUPERADAS_KEY)
-            let existentes: string[] = []
-            if (anterior) {
-              try {
-                const lista: unknown = JSON.parse(anterior)
-                existentes = Array.isArray(lista) && lista.every(c => typeof c === 'string') ? lista : [anterior]
-              } catch { existentes = [anterior] }
-            }
-            localStorage.setItem(COPIAS_RECUPERADAS_KEY, JSON.stringify([...new Set([
-              ...existentes, ...copiasRecuperacao.map(c => c.texto),
-            ])]))
+            acrescentarNaLista(localStorage, COPIAS_RECUPERADAS_KEY, copiasRecuperacao.map(c => c.texto))
             guardouOriginaisWeb = true
           }
         } catch (e) { falhou = true; avisar(true, e) }
@@ -1163,6 +1390,9 @@ if (typeof window !== 'undefined') {
         // 2.1.1). Quota na escrita, com o armazenamento acessível, continua sendo falha avisada.
         const local = tauri ? armazenamentoAcessivel() : localStorage
         if (local) {
+          // sem espaço para guardar as versões não escolhidas, nada é trocado nem apagado, e a falha aparece na tela
+          if (versoesPreteridas.length) acrescentarNaLista(local, COPIAS_RECUPERADAS_KEY, versoesPreteridas)
+          versoesPreteridas = []
           // outra aba gravou desde a última leitura ou gravação desta: não sobrescrever, guardar à parte e avisar
           if (!chaveDaAba && local.getItem(AUTOSAVE_KEY) !== conhecidoNoLocal) {
             chaveDaAba = AUTOSAVE_ABA_PREFIXO + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
@@ -1173,7 +1403,8 @@ if (typeof window !== 'undefined') {
           } else {
             local.setItem(AUTOSAVE_KEY, envelope)
             conhecidoNoLocal = envelope
-            for (const chave of abasLidas) local.removeItem(chave)
+            // a aba que segue aberta pode ter gravado de novo depois da pergunta: essa cópia fica
+            for (const { chave, texto: lido } of abasLidas) if (local.getItem(chave) === lido) local.removeItem(chave)
             abasLidas = []
           }
         }
@@ -1181,8 +1412,13 @@ if (typeof window !== 'undefined') {
       } catch (e) { falhou = true; avisar(true, e) }
     }
     if (envelope && tauri && texto !== noArquivo && (!precisaMigrar || migrouNoNativo)) {
-      emAndamento = tauri.core.invoke('salvar_circuito', { texto: envelope })
-        .then(() => void (noArquivo = texto))
+      const recusadas = recusadasDoPrograma
+      emAndamento = tauri.core.invoke('salvar_circuito', recusadas.length ? { texto: envelope, recusadas } : { texto: envelope })
+        .then(() => {
+          noArquivo = texto
+          recusadasDoPrograma = []
+          versoesPreteridas = []       // o programa acabou de guardá-las
+        })
         .catch((e: unknown) => { falhou = true; avisar(true, e) })
         .finally(() => (emAndamento = null))
       await emAndamento

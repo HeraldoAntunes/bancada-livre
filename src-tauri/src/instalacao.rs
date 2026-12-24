@@ -130,25 +130,55 @@ fn mesmo_arquivo(a: &Path, b: &Path) -> bool {
 }
 
 pub fn instalar(destino: &Destino, origem: &Path) -> io::Result<()> {
+    instalar_com_prazo(destino, origem, PRAZO_ARQUIVO_EM_USO)
+}
+
+// Tudo ou nada (achado do Giz na Tela, 22/12/2026): o programa trocava o exe e parava no meio se um auxiliar (o README,
+// por exemplo) estivesse aberto em outro programa sem compartilhar. Cada arquivo novo é preparado ao lado e só então
+// entra no lugar; o exe é o último. Se um não puder ser trocado dentro do prazo, os que já entraram voltam atrás.
+fn instalar_com_prazo(destino: &Destino, origem: &Path, prazo: Duration) -> io::Result<()> {
     let atualizacao = ler_texto(HKCU, &destino.chave, "DisplayVersion").is_some();
     fs::create_dir_all(&destino.programa)?;
-    // o programa: copia para um nome provisório e só então troca. Se a versão antiga estiver aberta, o Windows não
-    // deixa apagá-la, mas deixa movê-la: ela vai para a pasta temporária e segue aberta até ser fechada. Cada passo
-    // insiste por um tempo (antivírus segurando o arquivo); se a troca não der certo, nada mais é tocado.
     let exe = destino.exe();
-    if !mesmo_arquivo(origem, &exe) {
-        let novo = destino.programa.join(format!("{EXE}.novo"));
-        let antigo = destino.programa.join(format!("{EXE}.antigo"));
-        let copiar = com_tentativas(PRAZO_ARQUIVO_EM_USO, || fs::copy(origem, &novo).map(|_| ()));
-        if let Err(e) = copiar.and_then(|()| trocar_exe(&novo, &exe, &antigo, PRAZO_ARQUIVO_EM_USO, |a, b| fs::rename(a, b))) {
-            let _ = fs::remove_file(&novo);
-            return Err(e);
+    let mut alvos: Vec<PathBuf> = Vec::new();
+    let mut preparar = || -> io::Result<()> {
+        for (nome, dados) in ARQUIVOS {
+            let alvo = destino.programa.join(nome);
+            if fs::read(&alvo).is_ok_and(|d| d == dados) { continue; }      // já é o desta versão
+            alvos.push(alvo);
+            com_tentativas(prazo, || fs::write(ao_lado(&alvos[alvos.len() - 1], NOVO), dados))?;
         }
-        // a versão antiga, já fora do lugar: aberta, não pode ser apagada e vai para as sobras
-        if antigo.exists() && fs::remove_file(&antigo).is_err() { let _ = mover_para_sobras(destino, &antigo); }
+        if !mesmo_arquivo(origem, &exe) {
+            alvos.push(exe.clone());
+            com_tentativas(prazo, || fs::copy(origem, ao_lado(&exe, NOVO)).map(|_| ()))?;
+        }
+        Ok(())
+    };
+    let mut resultado = preparar();
+    let mut trocados = 0;
+    if resultado.is_ok() {
+        for alvo in &alvos {
+            // se a versão antiga estiver aberta, o Windows não deixa apagá-la, mas deixa movê-la: ela segue aberta até
+            // ser fechada. Cada passo insiste por um tempo (antivírus segurando o arquivo)
+            resultado = trocar_exe(&ao_lado(alvo, NOVO), alvo, &ao_lado(alvo, ANTIGO), prazo, |a, b| fs::rename(a, b))
+                .map_err(|e| em_uso(alvo, e));
+            if resultado.is_err() { break; }
+            trocados += 1;
+        }
     }
-    for (nome, dados) in ARQUIVOS {
-        fs::write(destino.programa.join(nome), dados)?;
+    if resultado.is_err() {
+        for alvo in alvos[..trocados].iter().rev() {
+            let antigo = ao_lado(alvo, ANTIGO);
+            let _ = com_tentativas(prazo, || if antigo.exists() { fs::rename(&antigo, alvo) } else { fs::remove_file(alvo) });
+        }
+        for alvo in &alvos { let _ = fs::remove_file(ao_lado(alvo, NOVO)); }
+        if !atualizacao { let _ = fs::remove_dir(&destino.programa); }      // só se ficou vazia
+        return resultado;
+    }
+    for alvo in &alvos {
+        let antigo = ao_lado(alvo, ANTIGO);
+        // o exe antigo aberto não pode ser apagado e vai para as sobras
+        if antigo.exists() && fs::remove_file(&antigo).is_err() && *alvo == exe { let _ = mover_para_sobras(destino, &antigo); }
     }
     for nome in RESTOS {
         let p = destino.programa.join(nome);
@@ -164,15 +194,33 @@ pub fn instalar(destino: &Destino, origem: &Path) -> io::Result<()> {
     let com_area = !atualizacao || area.exists();
     {
         let _com = Com::iniciar();
-        criar_atalho(&destino.menu.join(ATALHO), &exe, &destino.programa)?;
-        if com_area { criar_atalho(&area, &exe, &destino.programa)?; }
+        // um atalho que já existe e está preso continua valendo: aponta para o mesmo lugar
+        let atalho = |lnk: &Path| criar_atalho(lnk, &exe, &destino.programa).or_else(|e| if lnk.exists() { Ok(()) } else { Err(e) });
+        atalho(&destino.menu.join(ATALHO))?;
+        if com_area { atalho(&area)?; }
     }
     registrar(destino, &exe)?;
-    unsafe { SHChangeNotify(0x0800_0000, 0, std::ptr::null(), std::ptr::null()) };   // SHCNE_ASSOCCHANGED: refaz ícones
+    refazer_icones();
     Ok(())
 }
 
-/// Põe o exe novo no lugar do instalado. O antigo sai primeiro para `antigo` (o Windows deixa renomear um exe aberto);
+/// Sufixos do arquivo novo, ainda fora do lugar, e do antigo, guardado enquanto a troca ou a remoção não termina.
+const NOVO: &str = ".novo";
+const ANTIGO: &str = ".antigo";
+
+fn ao_lado(arquivo: &Path, sufixo: &str) -> PathBuf {
+    let mut nome = arquivo.file_name().unwrap_or_default().to_os_string();
+    nome.push(sufixo);
+    arquivo.with_file_name(nome)
+}
+
+fn em_uso(arquivo: &Path, e: io::Error) -> io::Error {
+    let nome = arquivo.file_name().unwrap_or_default().to_string_lossy();
+    io::Error::new(e.kind(), format!("O arquivo {nome} parece estar aberto em outro programa. Feche-o e tente de novo. \
+        Nada foi mudado na instalação. ({e})"))
+}
+
+/// Põe o exe novo no lugar do instalado (e, do mesmo jeito, cada arquivo auxiliar). O antigo sai primeiro para `antigo` (o Windows deixa renomear um exe aberto);
 /// se o novo não entrar, o antigo volta, e a conta não fica sem programa (auditoria do modelo nativo, N-C2, 29/10/2026).
 fn trocar_exe(novo: &Path, exe: &Path, antigo: &Path, prazo: Duration,
     por_no_lugar: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
@@ -214,8 +262,24 @@ fn desinstalar_com_prazo(destino: &Destino, atual: &Path, silencioso: bool, praz
         0x4 | 0x20) != 6 {
         return Ok(());
     }
-    // o programa sai primeiro. Em uso, não pode ser apagado, mas pode ser movido para a pasta temporária. Se nem isso
-    // der certo dentro do prazo, nada mais é tocado: atalhos e Aplicativos instalados continuam valendo.
+    // tudo ou nada, como ao instalar: os auxiliares saem do lugar primeiro (só trocam de nome) e voltam se um deles, ou o
+    // programa, estiver preso
+    let auxiliares: Vec<PathBuf> = ARQUIVOS.iter().map(|(nome, _)| destino.programa.join(nome)).filter(|p| p.exists()).collect();
+    let voltar = |quantos: usize| for p in &auxiliares[..quantos] {
+        let _ = com_tentativas(prazo, || fs::rename(ao_lado(p, ANTIGO), p));
+    };
+    for (i, p) in auxiliares.iter().enumerate() {
+        let guardado = ao_lado(p, ANTIGO);
+        let _ = fs::remove_file(&guardado);
+        if let Err(e) = com_tentativas(prazo, || fs::rename(p, &guardado)) {
+            voltar(i);
+            let e = em_uso(p, e);
+            if !silencioso { avisar_erro(&format!("Não foi possível remover o Bancada Livre agora.\n\n{e}")); }
+            return Err(e);
+        }
+    }
+    // o programa: em uso, não pode ser apagado, mas pode ser movido para a pasta temporária. Se nem isso der certo dentro
+    // do prazo, nada mais é tocado: atalhos e Aplicativos instalados continuam valendo.
     let exe = destino.exe();
     if exe.exists() {
         let tirar = || {
@@ -226,6 +290,7 @@ fn desinstalar_com_prazo(destino: &Destino, atual: &Path, silencioso: bool, praz
             }
         };
         if let Err(e) = com_tentativas(prazo, tirar) {
+            voltar(auxiliares.len());
             if !silencioso {
                 avisar_erro(&format!("Não foi possível remover o Bancada Livre agora (o programa está em uso).\n\n{e}\n\n\
                     Feche o Bancada Livre e tente de novo. Nada foi removido."));
@@ -237,7 +302,12 @@ fn desinstalar_com_prazo(destino: &Destino, atual: &Path, silencioso: bool, praz
         let _ = fs::remove_file(p);
     }
     apagar_chave(HKCU, &destino.chave);
-    for (nome, _) in ARQUIVOS { let _ = fs::remove_file(destino.programa.join(nome)); }
+    for nome in ARQUIVOS.iter().map(|(nome, _)| *nome).chain([EXE]) {
+        for sufixo in [NOVO, ANTIGO] {
+            let p = ao_lado(&destino.programa.join(nome), sufixo);
+            let _ = com_tentativas(prazo, || if p.exists() { fs::remove_file(&p) } else { Ok(()) });
+        }
+    }
     for nome in RESTOS {
         let p = destino.programa.join(nome);
         let _ = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
@@ -245,11 +315,9 @@ fn desinstalar_com_prazo(destino: &Destino, atual: &Path, silencioso: bool, praz
     let licencas = destino.programa.join("licencas");
     for nome in RESTOS_LICENCAS { let _ = fs::remove_file(licencas.join(nome)); }
     let _ = fs::remove_dir(&licencas);
-    let _ = fs::remove_file(destino.programa.join(format!("{EXE}.novo")));
-    let _ = fs::remove_file(destino.programa.join(format!("{EXE}.antigo")));
     // só some se ficou vazia: nada que o usuário tenha posto lá é apagado
     let _ = fs::remove_dir(&destino.programa);
-    unsafe { SHChangeNotify(0x0800_0000, 0, std::ptr::null(), std::ptr::null()) };
+    refazer_icones();
     if !silencioso {
         perguntar("O Bancada Livre foi removido. Os circuitos salvos continuam guardados.", 0x40);
     }
@@ -392,13 +460,24 @@ fn apagar_chave(raiz: isize, sub: &str) {
     unsafe { RegDeleteTreeW(raiz, largo(sub).as_ptr()) };
 }
 
-/// COM aberto só enquanto os atalhos são criados.
-struct Com(bool);
+/// Avisa o Explorador que os atalhos mudaram (SHCNE_ASSOCCHANGED), na mesma fila dos atalhos.
+fn refazer_icones() {
+    let _vez = VEZ_DO_COM.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe { SHChangeNotify(0x0800_0000, 0, std::ptr::null(), std::ptr::null()) };
+}
+
+/// COM aberto só enquanto os atalhos são criados, uma thread por vez: com várias criando atalhos ao mesmo tempo, o shell do
+/// Windows às vezes derruba o processo inteiro (visto só nos testes, que rodam em paralelo; o programa instala numa thread só).
+struct Com { aberto: bool, _vez: std::sync::MutexGuard<'static, ()> }
+static VEZ_DO_COM: std::sync::Mutex<()> = std::sync::Mutex::new(());
 impl Com {
-    fn iniciar() -> Com { Com(unsafe { CoInitializeEx(std::ptr::null(), 0x2) } >= 0) }   // apartamento único
+    fn iniciar() -> Com {
+        let _vez = VEZ_DO_COM.lock().unwrap_or_else(|e| e.into_inner());
+        Com { aberto: unsafe { CoInitializeEx(std::ptr::null(), 0x2) } >= 0, _vez }     // apartamento único
+    }
 }
 impl Drop for Com {
-    fn drop(&mut self) { if self.0 { unsafe { CoUninitialize() } } }
+    fn drop(&mut self) { if self.aberto { unsafe { CoUninitialize() } } }
 }
 
 type Objeto = *mut *const usize;
@@ -565,6 +644,16 @@ mod testes {
         (d, origem)
     }
 
+    fn gravar_texto_de_teste(chave: &str, nome: &str, valor: &str) {
+        let (mut h, v) = (0isize, largo(valor));
+        unsafe {
+            assert_eq!(RegCreateKeyExW(HKCU, largo(chave).as_ptr(), 0, std::ptr::null(), 0, 0x20006, std::ptr::null(), &mut h,
+                std::ptr::null_mut()), 0);
+            assert_eq!(RegSetValueExW(h, largo(nome).as_ptr(), 0, 1, v.as_ptr() as *const u8, (v.len() * 2) as u32), 0);
+            RegCloseKey(h);
+        }
+    }
+
     fn prender(arquivo: &Path) -> fs::File {
         use std::os::windows::fs::OpenOptionsExt;
         fs::OpenOptions::new().read(true).share_mode(0).open(arquivo).unwrap()
@@ -600,6 +689,85 @@ mod testes {
         instalar(&d, &origem).unwrap();
         solta.join().unwrap();
         assert_eq!(fs::read(d.exe()).unwrap(), b"programa novo");
+    }
+
+    // achado do Giz na Tela (22/12/2026): um arquivo auxiliar aberto em outro programa, sem compartilhar, deixava a
+    // atualização e a desinstalação pela metade. Agora é tudo ou nada, com o nome do arquivo no aviso.
+    fn instalado_na_versao_antiga(nome: &str) -> (DestinoDeTeste, PathBuf) {
+        let (d, origem) = instalado_para_desinstalar(nome);
+        for (n, _) in ARQUIVOS { fs::write(d.programa.join(n), format!("{n} antigo")).unwrap(); }
+        gravar_texto_de_teste(&d.chave, "DisplayVersion", "2.0.0");
+        fs::write(&origem, b"programa novo").unwrap();
+        (d, origem)
+    }
+    fn nomes(pasta: &Path) -> Vec<String> {
+        let mut n: Vec<_> = fs::read_dir(pasta).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        n.sort();
+        n
+    }
+
+    #[test]
+    fn atualizar_com_auxiliar_preso_nao_muda_nada() {
+        for preso in ARQUIVOS.iter().map(|(n, _)| *n).chain([EXE]) {
+            let (d, origem) = instalado_na_versao_antiga(&format!("auxiliar-atualizar-{preso}"));
+            let antes = nomes(&d.programa);
+            let trava = prender(&d.programa.join(preso));
+            let r = instalar_com_prazo(&d, &origem, Duration::from_millis(300));
+            drop(trava);
+            assert!(r.unwrap_err().to_string().contains(preso), "o aviso diz qual arquivo fechar");
+            assert_eq!(nomes(&d.programa), antes, "{preso}: sobrou ou faltou arquivo");
+            assert_eq!(fs::read(d.exe()).unwrap(), b"programa", "{preso}: o programa mudou");
+            for (n, _) in ARQUIVOS { assert_eq!(fs::read_to_string(d.programa.join(n)).unwrap(), format!("{n} antigo")); }
+            assert_eq!(ler_texto(HKCU, &d.chave, "DisplayVersion").as_deref(), Some("2.0.0"));
+            // solto, a mesma atualização vai até o fim
+            instalar_com_prazo(&d, &origem, Duration::from_secs(5)).unwrap();
+            assert_eq!(nomes(&d.programa), antes);
+            assert_eq!(fs::read(d.exe()).unwrap(), b"programa novo");
+            for (n, dados) in ARQUIVOS { assert_eq!(fs::read(d.programa.join(n)).unwrap(), dados); }
+            assert_eq!(ler_texto(HKCU, &d.chave, "DisplayVersion").as_deref(), Some(VERSAO));
+        }
+    }
+
+    #[test]
+    fn desinstalar_com_auxiliar_preso_nao_remove_nada() {
+        for (preso, _) in ARQUIVOS {
+            let (d, origem) = instalado_para_desinstalar(&format!("auxiliar-remover-{preso}"));
+            let antes = nomes(&d.programa);
+            let trava = prender(&d.programa.join(preso));
+            let r = desinstalar_com_prazo(&d, &origem, true, Duration::from_millis(300));
+            drop(trava);
+            assert!(r.unwrap_err().to_string().contains(preso), "o aviso diz qual arquivo fechar");
+            assert_eq!(nomes(&d.programa), antes, "{preso}: sobrou ou faltou arquivo");
+            assert!(d.menu.join(ATALHO).exists() && d.area.join(ATALHO).exists());
+            assert_eq!(ler_texto(HKCU, &d.chave, "DisplayVersion").as_deref(), Some(VERSAO));
+            desinstalar_com_prazo(&d, &origem, true, Duration::from_secs(5)).unwrap();
+            assert!(!d.programa.exists() && !d.menu.join(ATALHO).exists());
+            assert!(ler_texto(HKCU, &d.chave, "DisplayVersion").is_none());
+        }
+    }
+
+    #[test]
+    fn atualizar_com_o_atalho_preso_vai_ate_o_fim() {
+        let (d, origem) = instalado_na_versao_antiga("atalho-preso");
+        let trava = prender(&d.menu.join(ATALHO));
+        instalar_com_prazo(&d, &origem, Duration::from_millis(300)).unwrap();
+        drop(trava);
+        assert_eq!(fs::read(d.exe()).unwrap(), b"programa novo");
+        assert_eq!(ler_texto(HKCU, &d.chave, "DisplayVersion").as_deref(), Some(VERSAO));
+    }
+
+    #[test]
+    fn auxiliar_preso_por_um_instante_nao_atrapalha() {
+        let (d, origem) = instalado_na_versao_antiga("auxiliar-instante");
+        let soltar = |trava| std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(600)); drop(trava) });
+        let fio = soltar(prender(&d.programa.join("README.md")));
+        instalar_com_prazo(&d, &origem, Duration::from_secs(5)).unwrap();
+        fio.join().unwrap();
+        assert_eq!(fs::read(d.exe()).unwrap(), b"programa novo");
+        let fio = soltar(prender(&d.programa.join("README.md")));
+        desinstalar_com_prazo(&d, &origem, true, Duration::from_secs(5)).unwrap();
+        fio.join().unwrap();
+        assert!(!d.programa.exists());
     }
 
     // N-C2: se o exe novo não entrar no lugar, o antigo volta; dando certo, o antigo sai

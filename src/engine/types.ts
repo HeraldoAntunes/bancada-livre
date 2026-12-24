@@ -146,6 +146,11 @@ export function isSource(t: ComponentType): t is SourceType {
   return (SOURCE_TYPES as readonly string[]).includes(t)
 }
 
+/** Há CLOCK ou contador: só com um deles o tempo muda o circuito, e só neles aparece o botão de pausar. */
+export function temRelogio(components: CircuitComponent[]): boolean {
+  return components.some((c) => c.type === 'CLOCK' || c.type === 'COUNTER')
+}
+
 export function isSink(t: ComponentType): t is SinkType {
   return (SINK_TYPES as readonly string[]).includes(t)
 }

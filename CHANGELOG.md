@@ -9,6 +9,66 @@ desenvolvimento, antes da primeira publicação.
 
 ## [Não publicado]
 
+## [2.2.1] - 2026-12-24
+
+### Corrigido
+- **Tabela-verdade da tela desatualizada:** ao trocar só o modelo de um CI (no Guia, ou ao abrir um circuito igual com outro
+  chip), a tela continuava com a tabela do chip anterior, e o **Conferir com gabarito** podia dar por certo um circuito
+  errado. A tabela também não acompanhava o valor guardado nos flip-flops. O mapa de Karnaugh, o CSV e os comandos já
+  usavam o circuito de agora. **Se você corrigiu trabalhos com o gabarito em circuitos com CIs, vale conferir de novo.**
+- **Tabela pedida que sumia:** com um CLOCK rodando, a tabela de 6 a 8 entradas aberta pelo **Gerar tabela** fechava sozinha
+  em instantes. Agora ela fica e acompanha o clock. Num circuito grande com memória, ela é refeita só algumas vezes por
+  segundo, para a tela não travar: um aviso diz isso, e a conferência com gabarito espera o clock ser pausado.
+- **Circuito que impedia o programa de abrir:** certas ligações em CIs com memória (por exemplo, no 7476, 1Q no 2PR e 2Q̄ no
+  2CLR) faziam a conta nunca acabar, e a página abria em branco todas as vezes. Agora a conta tem limite e o circuito aparece
+  como oscilando. Um circuito guardado que não possa ser simulado não impede mais a abertura, e uma cópia dele fica guardada.
+- **Arquivo do circuito preso por outro programa ao abrir:** o programa abria uma cópia anterior sem avisar. Agora ele espera
+  um pouco e pergunta, e o arquivo mais novo é guardado antes de qualquer gravação.
+- **Cópia do circuito que sumia sem ninguém ver:** se a cópia anterior ou uma gravação interrompida estivesse presa por outro
+  programa ao abrir, ela podia ser apagada nas gravações seguintes, mesmo sendo a única boa. Agora toda cópia que o programa
+  não conseguiu ler vai para a pasta `copias-preservadas` antes de sair do lugar, e um aviso diz que ela não foi lida. Se ela só
+  soltar depois que o programa fechar, a abertura seguinte mostra o trabalho mais recente e avisa que existe outra versão.
+- **Circuitos guardados pela 2.1.0 ou antes:** com uma cópia presa ao abrir, o salvamento automático avisava que falhou e o trabalho
+  não ficava no computador. Agora fica.
+- **Versões que andaram separadas** (uma pasta restaurada de um backup, ou usada em dois computadores): a de número maior abria
+  sem aviso, e a outra se perdia. Agora o programa reconhece quando uma não veio da outra e pergunta qual continuar. Isso vale também
+  para um arquivo gravado por uma versão anterior em outro computador e posto por cima do trabalho daqui.
+- **Pergunta entre versões:** ela mostra também a cópia guardada pela janela, e diz quando há uma cópia presa por outro programa que não
+  aparece na lista.
+- **Duas abas do navegador com versões diferentes:** ao reabrir e clicar em **Continuar esta versão**, a outra era apagada,
+  embora a janela dissesse que ela continuava guardada. Agora ela fica guardada de verdade e abre pela janela **Sobre**, em
+  **Versões guardadas**. Nada sai de lá sozinho: só você apaga.
+- **Aviso de cópia guardada:** ele aparecia mesmo quando a cópia não cabia no navegador. Agora diz quando não foi possível
+  guardar.
+- **Circuito muito grande** (cerca de 20 mil peças): o arquivo do **Salvar** não abria de novo. O limite subiu e vale igual
+  para salvar e abrir.
+- **Reabrir com o clock em 1** mudava sozinho o valor guardado no 7476 e nos flip-flops com o clock invertido.
+- **Cópia automática estragada:** a bancada abria vazia sem explicação. Agora um aviso diz o que houve.
+- **Contador automático:** depois de escolher uma linha da tabela, **Avançar** soma 1 ao valor mostrado.
+- **Frequência do CLOCK:** depois de mudar a frequência com o clock pausado, **Avançar** às vezes não trocava o nível. Mudar a
+  frequência, desfazer ou abrir um arquivo com o clock em 1 também podia dar uma borda a mais nos flip-flops. Agora o relógio
+  sempre continua do ponto em que está.
+- **Avisos compridos no rodapé** saíam cortados em telas menores ou com a letra ampliada, e a página ganhava uma barra de rolagem.
+  Agora o rodapé cresce com o texto.
+- **Aviso de oscilação:** fica na tela enquanto o flip-flop que oscilou continuar indefinido.
+- **7474 e 7476** com PR e CLR em 0 ao mesmo tempo, um deles vindo do próprio chip: as duas saídas vão a 1, como na folha de
+  dados.
+- O Guia de CIs, aberto por comando em outro chip, troca de página.
+- **Atualizar e desinstalar pela metade:** com o README, a licença ou outro arquivo da pasta do programa aberto em outro
+  programa que não o compartilha, a atualização trocava o programa e parava no meio, e a desinstalação deixava arquivos
+  para trás sem avisar. Agora é tudo ou nada: se um arquivo estiver preso, nada muda, e o aviso diz qual fechar.
+- **Cadeias longas:** com 64 ou mais flip-flops ou travas ligados em cadeia, o fim da cadeia ficava indefinido e o
+  Bancada Livre avisava de uma oscilação que não existia. O limite agora cresce com o circuito.
+- **Janela que não abre:** se a janela ficasse pronta depois do aviso de falha, ela podia aparecer e fechar em seguida.
+  Agora ela sai de vista e fica só o aviso.
+- A conferência da pasta de trabalho, ao abrir, não mexe em arquivo que já exista com o mesmo nome.
+- Uma cópia do circuito que não pode ser lida ao abrir deixa a causa anotada no `erro.log`.
+
+### Limites conhecidos
+- Circuitos salvos na 1.0.x abrem com as mesmas peças e ligações (conferido com arquivos gravados pela 1.0.2). A exceção é
+  o circuito com peça a mais de 1 milhão de pixels da origem, posição que só um comando alcançava até a 2.1.2: ele é
+  recusado ao abrir. Para recuperá-lo, abra-o na versão antiga e traga a peça para perto antes de salvar.
+
 ## [2.2.0] - 2026-12-16
 
 ### Novo
@@ -433,7 +493,8 @@ que não chegou a sair.
   (ENTRADAS, PORTAS e SAÍDAS) e salvar e abrir circuitos.
 - As 7 portas no símbolo ANSI (de 2 a 8 entradas), chave (SWITCH), NÍVEL ALTO, NÍVEL BAIXO, PUSH BUTTON e LED.
 
-[Não publicado]: https://github.com/HeraldoAntunes/bancada-livre/compare/v2.2.0...HEAD
+[Não publicado]: https://github.com/HeraldoAntunes/bancada-livre/compare/v2.2.1...HEAD
+[2.2.1]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.2.1
 [2.2.0]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.2.0
 [2.1.4]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.1.4
 [2.1.3]: https://github.com/HeraldoAntunes/bancada-livre/releases/tag/v2.1.3

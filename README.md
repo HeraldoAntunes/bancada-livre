@@ -37,13 +37,13 @@ tabela-verdade e a expressão booleana do circuito inteiro. Livre, gratuito e se
 
 ## Qual arquivo baixar?
 
-Versão atual: **2.2.0**
+Versão atual: **2.2.1**
 
 | Para quê | Baixar |
 |---|---|
-| **Windows: instalar ou usar sem instalar** (extraia o zip e abra o `BancadaLivre.exe`) | [**Instalar-BancadaLivre-2.2.0.zip**](https://github.com/HeraldoAntunes/bancada-livre/releases/download/v2.2.0/Instalar-BancadaLivre-2.2.0.zip) |
-| Windows de escola sem internet (traz o WebView2 da Microsoft) | [BancadaLivre-2.2.0-sem-internet.zip](https://github.com/HeraldoAntunes/bancada-livre/releases/download/v2.2.0/BancadaLivre-2.2.0-sem-internet.zip) |
-| Qualquer sistema, sem instalar nada: abre no navegador | [BancadaLivre-2.2.0.html](https://github.com/HeraldoAntunes/bancada-livre/releases/download/v2.2.0/BancadaLivre-2.2.0.html) |
+| **Windows: instalar ou usar sem instalar** (extraia o zip e abra o `BancadaLivre.exe`) | [**Instalar-BancadaLivre-2.2.1.zip**](https://github.com/HeraldoAntunes/bancada-livre/releases/download/v2.2.1/Instalar-BancadaLivre-2.2.1.zip) |
+| Windows de escola sem internet (traz o WebView2 da Microsoft) | [BancadaLivre-2.2.1-sem-internet.zip](https://github.com/HeraldoAntunes/bancada-livre/releases/download/v2.2.1/BancadaLivre-2.2.1-sem-internet.zip) |
+| Qualquer sistema, sem instalar nada: abre no navegador | [BancadaLivre-2.2.1.html](https://github.com/HeraldoAntunes/bancada-livre/releases/download/v2.2.1/BancadaLivre-2.2.1.html) |
 
 Se o Windows avisar "o Windows protegeu o computador", clique em **Mais informações → Executar assim mesmo** (o
 programa é gratuito e não tem assinatura paga). Versões anteriores e a conferência dos arquivos ficam na

@@ -32,6 +32,7 @@ export function horaDaCopia(hora: number) {
 
 export function JanelaRecuperacao() {
   const copias = useCircuit(s => s.recuperacao)
+  const aviso = useCircuit(s => s.avisoRecuperacao)
   const janela = useRef<HTMLDivElement>(null)
   useEffect(registrarComandosRecuperacao, [])
   useEffect(() => {
@@ -55,6 +56,7 @@ export function JanelaRecuperacao() {
         }}>
         <h2 id="pergunta-recuperacao">{pergunta}</h2>
         <p>Confira a origem, a hora e o tamanho de cada versão antes de escolher.</p>
+        {aviso && <p role="note">{aviso}</p>}
         <ul className="recuperacao-copias">
           {copias.map((copia, indice) => (
             <li key={indice}>
@@ -72,7 +74,8 @@ export function JanelaRecuperacao() {
             <button onClick={() => cmd('recuperacao.adiar')}>Fechar sem escolher</button>
           </>
         ) : (
-          <p>As outras versões continuam guardadas. Se fechar a aba sem escolher, a pergunta volta na próxima abertura.</p>
+          <p>As outras versões continuam guardadas: para abrir uma delas depois, clique em Sobre e procure Versões guardadas.
+            Se fechar a aba sem escolher, a pergunta volta na próxima abertura.</p>
         )}
       </div>
     </div>

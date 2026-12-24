@@ -56,7 +56,7 @@ describe('salvamento no programa do Windows', () => {
     vi.advanceTimersByTime(500)
     expect(invoke).toHaveBeenCalledWith('salvar_circuito', { texto: guardado.get('simulador-portas:autosave') })
     expect(JSON.parse(guardado.get('simulador-portas:autosave')!)).toEqual({
-      version: 1, components: [], wires: [], salvamento: { hora: Date.now() - 100, revisao: 1 },
+      version: 1, components: [], wires: [], salvamento: { hora: Date.now() - 100, revisao: 1 }, linhagem: { id: expect.any(String), n: expect.any(Number), veio: expect.any(Array) },
     })
   })
 
@@ -108,7 +108,7 @@ describe('salvamento no programa do Windows', () => {
     const circuito = { version: 1, components: [{ id: 'ultimo', type: 'LED', x: 0, y: 0 }], wires: [] }
     expect(invoke).toHaveBeenCalledWith('salvar_circuito', { texto: guardado.get('simulador-portas:autosave') })
     expect(JSON.parse(guardado.get('simulador-portas:autosave')!)).toEqual({
-      ...circuito, salvamento: { hora: Date.now(), revisao: 1 },
+      ...circuito, salvamento: { hora: Date.now(), revisao: 1 }, linhagem: { id: expect.any(String), n: expect.any(Number), veio: expect.any(Array) },
     })
   })
 

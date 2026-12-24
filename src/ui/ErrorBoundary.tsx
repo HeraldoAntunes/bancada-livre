@@ -4,6 +4,7 @@
 
 import { Component, type ReactNode } from 'react'
 import { executar } from '../comandos'
+import { ABRIR_VAZIA_KEY } from '../state/store'
 
 interface State {
   error: Error | null
@@ -26,6 +27,16 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
     }
   }
 
+  // se o próprio circuito derruba a tela, recarregar não adianta: a próxima abertura começa vazia, com ele guardado
+  private abrirVazia = () => {
+    try {
+      sessionStorage.setItem(ABRIR_VAZIA_KEY, '1')
+    } catch (e) {
+      console.warn('Bancada Livre: não foi possível marcar a abertura vazia.', e)
+    }
+    window.location.reload()
+  }
+
   render() {
     if (!this.state.error) return this.props.children
     return (
@@ -38,6 +49,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
         <div className="crash-actions">
           <button onClick={() => window.location.reload()}>Recarregar a página</button>
           <button onClick={this.download}>Baixar circuito (JSON)</button>
+          <button onClick={this.abrirVazia}>Abrir com a bancada vazia</button>
         </div>
         <pre>{String(this.state.error)}</pre>
       </div>

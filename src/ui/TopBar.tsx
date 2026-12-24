@@ -178,7 +178,7 @@ export function TopBar({ tab, stepMode, onToggleStep }: TopBarProps) {
         v{version} <Icon name="info" size={14} />
       </button>
       {showAbout && <AboutDialog onClose={() => setShowAbout(false)} />}
-      {guideChip && <GuideDialog initial={guideChip} onClose={() => cmd('guia.fechar')} />}
+      {guideChip && <GuideDialog key={guideChip} initial={guideChip} onClose={() => cmd('guia.fechar')} />}
       {karnaughAberto && <KarnaughDialog />}
       <input
         ref={fileRef}

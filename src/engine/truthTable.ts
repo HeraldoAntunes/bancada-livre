@@ -4,11 +4,12 @@
 import { decodeDisplay, DIGIT_SEGMENTS } from './display'
 import { SEGMENTOS_7448 } from './ics'
 import { evalGate } from './gates'
-import { simulate } from './simulate'
+import { prepararMontagem, simulate } from './simulate'
 import { allOutputPins } from './pins'
 import {
   inputPins,
   pinKey,
+  temRelogio,
   type CircuitComponent,
   type GateType,
   type Signal,
@@ -120,6 +121,26 @@ export function estadoDaColuna(col: TableColumn): 0 | 1 {
   return col.comp.state ?? 0
 }
 
+/**
+ * O que muda a tabela-verdade: tudo no circuito, menos a lista daqui. É o contrário de listar o que conta: um campo novo
+ * (como o modelo do CI, que ficou de fora e deixava na tela a tabela do chip anterior) já entra sozinho.
+ */
+const NAO_MUDA_A_TABELA = new Set(['x', 'y', 'espelhado', 'giro', 'cor', 'freq', 'state', 'estados', 'contagem', 'clkVisto', 'clksVistos'])
+const MEMORIA = new Set(['q', 'estadoCi'])
+
+/**
+ * Chave da tabela do circuito. `soMontagem`: sem o que muda sozinho (o nível do CLOCK e o estado guardado nos flip-flops);
+ * é ela que diz se a tabela pedida, de 6 a 8 entradas, ainda é a do circuito que a pessoa pediu.
+ */
+export function chaveDaTabela(components: CircuitComponent[], wires: Wire[], soMontagem = false): string {
+  return JSON.stringify([
+    components.map((c) => Object.entries(c).filter(([k]) =>
+      // o nível do CLOCK não é varrido pelas combinações, então conta
+      !(NAO_MUDA_A_TABELA.has(k) && (soMontagem || !(k === 'state' && c.type === 'CLOCK'))) && !(soMontagem && MEMORIA.has(k)))),
+    wires.map((w) => [w.from.comp, w.from.pin, w.to.comp, w.to.pin]),
+  ])
+}
+
 export interface CircuitTable {
   /** Variáveis de entrada, na ordem das colunas. */
   inputs: TableColumn[]
@@ -169,10 +190,11 @@ export function circuitTruthTable(
     return { inputs, outputs, rows: [], tooBig: true }
   }
   const rows: CircuitTable['rows'] = []
+  const montagem = prepararMontagem(components, wires)
   for (let m = 0; m < 1 << inputs.length; m++) {
     const bits = inputs.map((_, i) => ((m >> (inputs.length - 1 - i)) & 1) as 0 | 1)
     const overrides = new Map(inputs.map((c, i) => [c.key, bits[i]]))
-    const sim = simulate(components, wires, overrides)
+    const sim = simulate(components, wires, overrides, montagem)
     rows.push({
       inputs: bits,
       outputs: outputs.map((o) =>
@@ -181,4 +203,51 @@ export function circuitTruthTable(
     })
   }
   return { inputs, outputs, rows, tooBig: false }
+}
+
+/** Acima deste tempo de cálculo, a tabela não acompanha cada batida do CLOCK. */
+const TABELA_PESADA_MS = 12
+/** Folga entre dois cálculos de uma tabela pesada, em vezes o tempo que ela leva: sobra tempo para desenhar as linhas. */
+const FOLGA_DA_PESADA = 9
+/** Tabelas guardadas. As primeiras de cada montagem são sempre feitas na hora: sem memória, o CLOCK só alterna entre elas. */
+const TABELAS_GUARDADAS = 8
+
+export interface TabelaDaTela {
+  tabela: CircuitTable
+  /** Refeita só algumas vezes por segundo com o CLOCK rodando: pode ser a de uma batida atrás, e a tela avisa. */
+  pesada: boolean
+  /** Falta refazer, daqui a tantos ms (0: é a do circuito de agora). */
+  faltam: number
+}
+
+const guardadas = new Map<string, CircuitTable>()
+let atual = { montagem: '', chave: '', feitas: 0, custo: 0, fim: 0, pesada: false }
+
+/**
+ * A tabela que a tela mostra, pelas chaves de `chaveDaTabela`. Com o CLOCK parado é sempre a do circuito de agora. Com ele
+ * rodando, também, a não ser que o cálculo seja pesado: refazer 256 linhas a cada batida prenderia a tela.
+ */
+export function tabelaDaTela(chave: string, montagem: string, components: CircuitComponent[], wires: Wire[], rodando: boolean,
+  agora: () => number = () => performance.now()): TabelaDaTela {
+  if (montagem !== atual.montagem) atual = { montagem, chave: '', feitas: 0, custo: 0, fim: 0, pesada: false }
+  // sem relógio na bancada nada corre sozinho, diga o que disser quem chamou
+  const correndo = rodando && temRelogio(components)
+  if (!correndo) atual.pesada = false
+  let tabela = guardadas.get(chave)
+  if (!tabela) {
+    const mostrada = guardadas.get(atual.chave)
+    const faltam = atual.fim + atual.custo * FOLGA_DA_PESADA - agora()
+    if (correndo && mostrada && atual.feitas >= TABELAS_GUARDADAS && atual.custo > TABELA_PESADA_MS) {
+      atual.pesada = true
+      if (faltam > 0) return { tabela: mostrada, pesada: true, faltam }
+    }
+    const inicio = agora()
+    tabela = circuitTruthTable(components, wires, 8)
+    const fim = agora()
+    atual = { ...atual, feitas: atual.feitas + 1, custo: fim - inicio, fim }
+    guardadas.set(chave, tabela)
+    if (guardadas.size > TABELAS_GUARDADAS) guardadas.delete(guardadas.keys().next().value!)
+  }
+  atual.chave = chave
+  return { tabela, pesada: atual.pesada, faltam: 0 }
 }

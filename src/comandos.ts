@@ -27,7 +27,7 @@ import {
   type CorLed,
   type DisplayMode,
 } from './engine/types'
-import { LIMITE_POSICAO, programa, useCircuit, type AbaPaleta } from './state/store'
+import { LIMITE_POSICAO, MAX_JSON_CHARS, apagarVersaoGuardada, espacoDasGuardadas, programa, useCircuit, versoesGuardadas, type AbaPaleta } from './state/store'
 import { chipDemo } from './ui/demoDoChip'
 import { exportBenchPng, exportBenchSvg } from './ui/exportPng'
 import { sinaisObservados } from './engine/linhaDoTempo'
@@ -223,7 +223,13 @@ registrar('circuito.limpar', {
 registrar('arquivo.salvar', {
   descricao: 'Baixa o circuito como arquivo .json',
   params: { arquivo: { tipo: 'texto', descricao: 'nome do arquivo (padrão circuito.json)', opcional: true } },
-  executar: (p) => baixar((p.arquivo as string | undefined) ?? 'circuito.json', st().toJSON(), 'application/json'),
+  executar: (p) => {
+    const json = st().toJSON()
+    baixar((p.arquivo as string | undefined) ?? 'circuito.json', json, 'application/json')
+    if (json.length > MAX_JSON_CHARS) {
+      throw new Falha('O arquivo foi salvo, mas o circuito passou do tamanho que o Bancada Livre consegue abrir de novo. Divida-o em circuitos menores e salve cada um.')
+    }
+  },
 })
 
 registrar('imagem.exportar', {
@@ -245,6 +251,39 @@ registrar('exemplo.abrir', {
     const ex = EXAMPLES.find((e) => e.name === p.nome)
     if (!ex) throw new Falha(`exemplo não encontrado: "${String(p.nome)}"`)
     st().loadCircuit(structuredClone(ex.components), structuredClone(ex.wires))
+  },
+})
+
+registrar('recuperacao.guardadas', {
+  descricao: 'Lista as versões do circuito que ficaram guardadas no navegador depois de uma escolha',
+  params: nada,
+  executar: () => ({ versoes: versoesGuardadas(), espaco: espacoDasGuardadas() }),
+})
+
+registrar('recuperacao.apagar_guardada', {
+  descricao: 'Apaga uma versão guardada no navegador (não tem volta)',
+  params: { indice: { tipo: 'inteiro', descricao: 'posição em recuperacao.guardadas, a partir de zero', min: 0 } },
+  executar: (p) => {
+    if (!versoesGuardadas()[p.indice as number]) throw new Falha('Escolha uma das versões guardadas.')
+    apagarVersaoGuardada(p.indice as number)
+  },
+})
+
+registrar('recuperacao.abrir_pasta', {
+  descricao: 'Abre no Explorador a pasta das cópias guardadas pelo programa do Windows',
+  params: nada,
+  executar: () => {
+    if (!programa().__TAURI__) throw new Falha('Só no programa do Windows.')
+    return programa().__TAURI__!.core.invoke('abrir_preservadas')
+  },
+})
+
+registrar('recuperacao.abrir_guardada', {
+  descricao: 'Abre uma versão guardada (substitui a bancada; o Desfazer volta)',
+  params: { indice: { tipo: 'inteiro', descricao: 'posição em recuperacao.guardadas, a partir de zero', min: 0 } },
+  executar: (p) => {
+    if (st().recuperacao || !versoesGuardadas()[p.indice as number]) throw new Falha('Escolha uma das versões guardadas.')
+    st().abrirVersaoGuardada(p.indice as number)
   },
 })
 

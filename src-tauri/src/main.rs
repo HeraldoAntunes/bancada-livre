@@ -7,12 +7,16 @@
 
 mod abertura;
 mod instalacao;
+#[cfg(all(test, windows))]
+mod copias_presas;
 mod salvamento;
 mod sistema;
+#[cfg(all(test, windows))]
+mod tabela_de_estados;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
@@ -41,8 +45,8 @@ fn pasta_de_dados() -> PathBuf {
 }
 
 #[tauri::command]
-fn salvar_circuito(texto: String, dados: State<Dados>) -> Result<(), String> {
-    salvamento::gravar(&dados.0, &texto).map_err(|e| e.to_string())
+fn salvar_circuito(texto: String, recusadas: Option<Vec<String>>, dados: State<Dados>) -> Result<(), String> {
+    salvamento::gravar(&dados.0, &texto, &recusadas.unwrap_or_default()).map_err(|e| e.to_string())
 }
 
 /// A página pede depois que a pessoa escolheu qual circuito continua (ver `salvamento::migrar`). Só responde `ok` com a
@@ -68,6 +72,12 @@ fn abertura_pronta() {
 #[tauri::command]
 fn ver_versao_nova() {
     sistema::abrir_pagina_versoes();
+}
+
+/// Abre a pasta das cópias guardadas no Explorador: só a pessoa apaga o que está lá.
+#[tauri::command]
+fn abrir_preservadas(dados: State<Dados>) {
+    sistema::abrir_pasta(&dados.0.join(salvamento::PRESERVADAS));
 }
 
 /// A página chama depois de gravar o circuito pendente (ver `ao_fechar`), com o número da tentativa de fechar. Resposta
@@ -225,21 +235,22 @@ fn main() {
         sistema::avisar_erro(AVISO_PERFIL);
         return;
     }
+    // o circuito preso por outro programa: abrir assim mesmo mostraria uma cópia anterior sem ninguém perceber
+    while salvamento::principal_preso(&dados, ESPERA_DO_ARQUIVO_PRESO) {
+        anotar_erro(&dados, "o arquivo do circuito está preso por outro programa");
+        match sistema::perguntar_do_arquivo_preso(ARQUIVO_PRESO) {
+            sistema::ArquivoPreso::TentarDeNovo => {}
+            sistema::ArquivoPreso::Continuar => break,
+            sistema::ArquivoPreso::Fechar => return,
+        }
+    }
     // a tela de abertura nasce aqui: depois de instalar, desinstalar e da segunda janela (que só traz a primeira para a
     // frente), e antes do WebView2
     abertura::mostrar();
     // todas as cópias do arquivo chegam à página antes de ela carregar, como estão no disco (nada é promovido, copiado
-    // ou apagado ao abrir): o simulador confere cada uma e abre a de maior revisão, entre elas e o localStorage
+    // ou apagado ao abrir): o simulador confere cada uma e decide pela linhagem, entre elas e o localStorage
     // (o arquivo principal vai à parte só se existir: sem ele, a reserva não pode aparecer na pergunta como principal)
-    let (principal, outras): (Vec<_>, Vec<_>) = salvamento::candidatos(&dados).into_iter().partition(|c| c.principal);
-    let (salvo, hora) = principal.into_iter().next().map(|c| (c.texto, c.hora)).unwrap_or_default();
-    let reservas: Vec<serde_json::Value> = outras.into_iter()
-        .map(|c| serde_json::json!({ "texto": c.texto, "hora": c.hora, "origem": c.origem })).collect();
-    let inicio = format!("window.__BANCADA_CIRCUITO__ = {}; window.__BANCADA_CIRCUITO_HORA__ = {hora}; \
-        window.__BANCADA_RESERVAS__ = {}; window.__BANCADA_REVISOES_REINICIADAS__ = {}; \
-        window.__BANCADA_PERGUNTAR_MIGRACAO__ = {};",
-        serde_json::Value::String(salvo), serde_json::Value::Array(reservas), salvamento::reinicios(&dados),
-        salvamento::perguntar_migracao(&dados));
+    let inicio = salvamento::para_a_pagina(&dados, |causa| anotar_erro(&dados, causa));
     let webview = dados.join("WebView2");
     // depois de uma queda, o WebView2 da vez anterior pode ter ficado órfão segurando o perfil (ver sistema.rs)
     let orfaos = sistema::encerrar_webview2_orfao(&webview.join("EBWebView"));
@@ -251,7 +262,7 @@ fn main() {
     let resultado = tauri::Builder::default()
         .manage(Dados(dados.clone()))
         .invoke_handler(tauri::generate_handler![salvar_circuito, migrar_circuitos, ver_versao_nova, fechar, fechar_sem_gravar,
-            abertura_pronta])
+            abertura_pronta, abrir_preservadas])
         .on_window_event(ao_fechar)
         .setup(move |app| {
             // as tentativas de criar a janela saem da thread de eventos (achado da VM, resto-220): uma thread à parte
@@ -260,10 +271,11 @@ fn main() {
             let h = app.handle().clone();
             std::thread::spawn(move || {
                 let hc = h.clone();
-                let criar: Criar = std::sync::Arc::new(move |tentativa| {
+                let criar: Criar = std::sync::Arc::new(move |tentativa, vez| {
                     let r = ensaio_da_janela(tentativa)
-                        .and_then(|()| criar_janela(&hc, &webview, &inicio, janela_visivel_ao_criar(tentativa)).map_err(|e| e.to_string()));
-                    if r.is_err() {
+                        .and_then(|()| criar_janela(&hc, &webview, &inicio, janela_visivel_ao_criar(tentativa), vez).map_err(|e| e.to_string()));
+                    // vencida, a janela não é desfeita: sem janela nenhuma o programa sairia com o aviso ainda na tela
+                    if r.is_err() && !vez.venceu() {
                         if let Some(j) = hc.get_webview_window("principal") { let _ = j.destroy(); }
                     }
                     r
@@ -283,6 +295,7 @@ fn main() {
                     Ok(_) => abertura::janela_pronta(),
                     Err(f) => {
                         if let Falha::NaoVoltou(n) = f {
+                            esconder_janela_atrasada();
                             anotar_erro(&dados, &format!("janela: a tentativa {n} não voltou em {} s", PRAZO_POR_TENTATIVA.as_secs()));
                         }
                         avisar_que_nao_abriu();
@@ -308,7 +321,27 @@ enum Falha {
     NaoVoltou(usize),
 }
 
-type Criar = std::sync::Arc<dyn Fn(usize) -> Result<(), String> + Send + Sync>;
+/// Quem decide uma tentativa: a criação (`ganhar`, antes de mostrar a janela) ou o prazo (`vencer`). O primeiro que
+/// chega vale, uma vez só: depois do aviso de falha, uma criação atrasada não mostra a janela nem toma o foco (N-02 da
+/// auditoria da 2.2.0-rc.4).
+struct Vez(AtomicU8);
+const ESPERANDO: u8 = 0;
+const GANHOU: u8 = 1;
+const VENCEU: u8 = 2;
+
+impl Vez {
+    const fn nova() -> Self { Self(AtomicU8::new(ESPERANDO)) }
+    fn decidir(&self, como: u8) -> bool {
+        self.0.compare_exchange(ESPERANDO, como, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+    }
+    /// A janela ficou pronta: `true` se ainda pode aparecer.
+    fn ganhar(&self) -> bool { self.decidir(GANHOU) }
+    /// O prazo acabou: `true` se a janela ainda não tinha ficado pronta.
+    fn vencer(&self) -> bool { self.decidir(VENCEU) }
+    fn venceu(&self) -> bool { self.0.load(Ordering::SeqCst) == VENCEU }
+}
+
+type Criar = std::sync::Arc<dyn Fn(usize, &Vez) -> Result<(), String> + Send + Sync>;
 
 /// Cria a janela em até `esperas.len() + 1` tentativas. Cada tentativa vai para a thread de eventos por `mandar` e tem
 /// `prazo` para responder; a espera entre elas acontece aqui, fora da thread de eventos (que precisa ficar livre para
@@ -319,8 +352,14 @@ fn abrir_com_tentativas(esperas: &[u64], prazo: Duration, mandar: impl Fn(Box<dy
     for tentativa in 1..=esperas.len() + 1 {
         let (tx, rx) = std::sync::mpsc::channel();
         let c = criar.clone();
-        mandar(Box::new(move || { let _ = tx.send(c(tentativa)); }));
-        match rx.recv_timeout(prazo) {
+        let vez = std::sync::Arc::new(Vez::nova());
+        let v = vez.clone();
+        // a tarefa que ainda estava na fila quando o prazo acabou nem começa a criar
+        mandar(Box::new(move || if !v.venceu() { let _ = tx.send(c(tentativa, &v)); }));
+        let mut resposta = rx.recv_timeout(prazo);
+        // a janela ficou pronta em cima da hora e já está aparecendo: falta só a resposta
+        if resposta.is_err() && !vez.vencer() { resposta = rx.recv_timeout(prazo); }
+        match resposta {
             Ok(Ok(())) => return Ok(tentativa),
             Ok(Err(e)) => {
                 ao_falhar(tentativa, &e);
@@ -341,11 +380,12 @@ const ESPERAS_DA_JANELA: [u64; 4] = [500, 2_000, 5_000, 7_500];
 const PRAZO_POR_TENTATIVA: Duration = Duration::from_secs(20);
 
 /// Ensaio da falha da janela, para a VM: com BANCADA_ENSAIO_JANELA=falha toda tentativa dá erro; com =trava a 1ª dá
-/// erro e a 2ª prende a thread de eventos (o caso da rodada resto-220). Sem a variável, nada muda.
+/// erro e a 2ª prende a thread de eventos (o caso da rodada resto-220); com =lenta a 1ª dá erro e a 2ª só termina depois
+/// do prazo, com a janela já criada e visível (N-02). Sem a variável, nada muda.
 fn ensaio_da_janela(tentativa: usize) -> Result<(), String> {
     match std::env::var("BANCADA_ENSAIO_JANELA").as_deref() {
         Ok("falha") => Err("ensaio: falha forçada".into()),
-        Ok("trava") if tentativa == 1 => Err("ensaio: falha forçada".into()),
+        Ok("trava" | "lenta") if tentativa == 1 => Err("ensaio: falha forçada".into()),
         Ok("trava") => loop { std::thread::sleep(Duration::from_secs(3600)); },
         _ => Ok(()),
     }
@@ -357,11 +397,31 @@ fn ensaio_da_janela(tentativa: usize) -> Result<(), String> {
 fn perfil_da_janela_ok(webview: &std::path::Path) -> bool {
     let eb = webview.join("EBWebView");
     if std::fs::create_dir_all(&eb).is_err() { return false; }
-    let prova = eb.join(format!("bancada-prova-{}.tmp", std::process::id()));
-    let ok = std::fs::write(&prova, b"ok").is_ok();
-    let _ = std::fs::remove_file(&prova);
-    ok
+    // só um arquivo criado aqui: com o nome ocupado, tenta o próximo, sem mexer no que já existia (N-03 da auditoria da
+    // 2.2.0-rc.4)
+    for n in 0..NOMES_DA_PROVA {
+        let prova = eb.join(nome_da_prova(n));
+        match std::fs::File::create_new(&prova) {
+            Ok(mut f) => {
+                let ok = std::io::Write::write_all(&mut f, b"ok").is_ok();
+                drop(f);
+                let _ = std::fs::remove_file(&prova);
+                return ok;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return false,
+        }
+    }
+    false
 }
+const NOMES_DA_PROVA: u32 = 50;
+fn nome_da_prova(n: u32) -> String { format!("bancada-prova-{}-{n}.tmp", std::process::id()) }
+
+/// Um antivírus ou a cópia de segurança seguram o arquivo por um instante: só depois disto a pessoa é perguntada.
+const ESPERA_DO_ARQUIVO_PRESO: Duration = Duration::from_secs(3);
+const ARQUIVO_PRESO: &str = "O arquivo com o seu circuito (circuito.json) está aberto em outro programa e não pode ser lido \
+    agora.\n\nTentar: feche esse programa antes.\nContinuar: abre uma cópia anterior, que pode não ter as últimas \
+    mudanças. O arquivo de agora fica guardado.\nCancelar: fecha sem mudar nada.";
 
 const AVISO_PERFIL: &str = "O Bancada Livre não conseguiu preparar a pasta de trabalho da janela.\n\nReinicie o computador e \
     abra o Bancada Livre de novo; se acontecer outra vez, instale de novo. Os circuitos salvos não foram afetados.";
@@ -380,12 +440,23 @@ fn avisar_que_nao_abriu() {
 }
 static AVISOU_QUE_NAO_ABRIU: AtomicBool = AtomicBool::new(false);
 
+/// Uma tentativa não voltou e o programa vai avisar e sair. Da segunda em diante a janela nasce visível: enquanto o aviso
+/// estiver na tela, ela sai de vista, já criada ou ainda por criar (resto do N-02 da auditoria da 2.2.0-rc.4).
+fn esconder_janela_atrasada() {
+    sistema::esconder_janela_deste_programa();
+    std::thread::spawn(|| loop {
+        std::thread::sleep(Duration::from_millis(20));
+        sistema::esconder_janela_deste_programa();
+    });
+}
+
 /// Só a primeira tentativa cria a janela invisível. Escondida, o WebView2 às vezes recusa a janela com 0x80070578 em
 /// todas as tentativas (bateria da 2.1.1-rc.2, 29/10/2026; o Giz na Tela viu o mesmo): a partir da segunda, ela nasce
 /// visível, como na 2.1.0.
 fn janela_visivel_ao_criar(tentativa: usize) -> bool { tentativa > 1 }
 
-fn criar_janela(app: &tauri::AppHandle, webview: &std::path::Path, inicio: &str, visivel: bool) -> tauri::Result<()> {
+fn criar_janela(app: &tauri::AppHandle, webview: &std::path::Path, inicio: &str, visivel: bool, vez: &Vez)
+    -> tauri::Result<()> {
     let j = WebviewWindowBuilder::new(app, "principal", WebviewUrl::App("index.html".into()))
         .title("Bancada Livre")
         .inner_size(1366.0, 800.0)
@@ -396,6 +467,14 @@ fn criar_janela(app: &tauri::AppHandle, webview: &std::path::Path, inicio: &str,
         .additional_browser_args(SEM_REDE)
         .initialization_script(inicio)
         .build()?;
+    if std::env::var("BANCADA_ENSAIO_JANELA").as_deref() == Ok("lenta") {
+        std::thread::sleep(PRAZO_POR_TENTATIVA + Duration::from_secs(5));
+    }
+    // o prazo acabou durante a criação e o aviso de falha já está na tela: a janela fica escondida até o programa sair
+    if !vez.ganhar() {
+        let _ = j.hide();
+        return Ok(());
+    }
     j.maximize()?;
     j.show()?;
     let _ = j.set_focus();
@@ -544,16 +623,16 @@ mod testes {
     fn criacao_que_nao_volta_vira_aviso_no_prazo() {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let criar: Criar = std::sync::Arc::new(|t| {
+            let criar: Criar = std::sync::Arc::new(|t, _| {
                 if t == 1 { return Err("0x80080005".into()); }
                 loop { std::thread::sleep(Duration::from_secs(60)); }
             });
             let mut falhas = Vec::new();
-            let r = abrir_com_tentativas(&[10, 10], Duration::from_millis(300),
+            let r = abrir_com_tentativas(&[10, 10], Duration::from_secs(4),
                 |tarefa| { std::thread::spawn(tarefa); }, criar, |t, e| falhas.push(format!("{t}: {e}")), |_| {});
             let _ = tx.send((r, falhas));
         });
-        let (r, falhas) = rx.recv_timeout(Duration::from_secs(5)).expect("a criação presa segurou a abertura, sem aviso");
+        let (r, falhas) = rx.recv_timeout(Duration::from_secs(30)).expect("a criação presa segurou a abertura, sem aviso");
         assert_eq!(r, Err(Falha::NaoVoltou(2)));
         assert_eq!(falhas, ["1: 0x80080005"]);
     }
@@ -578,18 +657,79 @@ mod testes {
         assert!(m.find("perfil_da_janela_ok(").unwrap() < m.find("abertura::mostrar()").unwrap(), "a conferência vem antes da tela");
     }
 
+    // N-02 (auditoria da 2.2.0-rc.4): com o prazo vencido e o aviso de falha na tela, a criação atrasada ainda mostrava a
+    // janela, que o programa fechava logo em seguida.
+    #[test]
+    fn criacao_atrasada_nao_mostra_a_janela() {
+        let mostrou = std::sync::Arc::new(AtomicBool::new(false));
+        let (m, (fim, acabou)) = (mostrou.clone(), std::sync::mpsc::channel());
+        let criar: Criar = std::sync::Arc::new(move |_, vez| {
+            std::thread::sleep(Duration::from_millis(2500));
+            if vez.ganhar() { m.store(true, Ordering::SeqCst); }
+            let _ = fim.send(());
+            Ok(())
+        });
+        let r = abrir_com_tentativas(&[1], Duration::from_secs(1), |tarefa| { std::thread::spawn(tarefa); }, criar, |_, _| {}, |_| {});
+        assert_eq!(r, Err(Falha::NaoVoltou(1)));
+        acabou.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(!mostrou.load(Ordering::SeqCst), "a janela apareceu com o aviso de falha na tela");
+        let codigo = include_str!("main.rs");
+        let c = &codigo[codigo.find("fn criar_janela(").unwrap()..];
+        assert!(c.find("vez.ganhar()").unwrap() < c.find("j.maximize()").unwrap() && c.find("j.maximize()").unwrap() < c.find("j.show()").unwrap());
+    }
+
+    #[test]
+    fn tarefa_vencida_na_fila_nem_comeca() {
+        let fila = std::cell::RefCell::new(Vec::new());
+        let criou = std::sync::Arc::new(AtomicBool::new(false));
+        let c = criou.clone();
+        let criar: Criar = std::sync::Arc::new(move |_, _| { c.store(true, Ordering::SeqCst); Ok(()) });
+        let r = abrir_com_tentativas(&[1], Duration::from_millis(50), |tarefa| fila.borrow_mut().push(tarefa), criar, |_, _| {}, |_| {});
+        assert_eq!(r, Err(Falha::NaoVoltou(1)));
+        for tarefa in fila.take() { tarefa(); }
+        assert!(!criou.load(Ordering::SeqCst), "criou a janela depois do aviso de falha");
+    }
+
+    #[test]
+    fn janela_pronta_em_cima_da_hora_nao_vira_aviso() {
+        let criar: Criar = std::sync::Arc::new(|_, vez| {
+            assert!(vez.ganhar());
+            std::thread::sleep(Duration::from_millis(4500));
+            Ok(())
+        });
+        let r = abrir_com_tentativas(&[1], Duration::from_secs(4), |tarefa| { std::thread::spawn(tarefa); }, criar, |_, _| {}, |_| {});
+        assert_eq!(r, Ok(1));
+    }
+
+    // N-03 (auditoria da 2.2.0-rc.4): a prova usava um nome só, trocava o conteúdo do arquivo que já tivesse esse nome e
+    // o apagava; com ele em uso, recusava uma pasta boa.
+    #[test]
+    fn prova_do_perfil_nao_mexe_em_arquivo_que_ja_existia() {
+        let pasta = std::env::temp_dir().join(format!("bancada-prova-{}", std::process::id()));
+        struct Limpa(PathBuf);
+        impl Drop for Limpa { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+        let _limpa = Limpa(pasta.clone());
+        let eb = pasta.join("EBWebView");
+        std::fs::create_dir_all(&eb).unwrap();
+        let alheios = [eb.join(format!("bancada-prova-{}.tmp", std::process::id())), eb.join(nome_da_prova(0))];
+        for a in &alheios { std::fs::write(a, b"de outro").unwrap(); }
+        assert!(perfil_da_janela_ok(&pasta), "nome ocupado não é pasta sem gravação");
+        for a in &alheios { assert_eq!(std::fs::read(a).unwrap(), b"de outro"); }
+        assert_eq!(std::fs::read_dir(&eb).unwrap().count(), 2, "a prova fica");
+    }
+
     #[test]
     fn tentativas_com_erro_esperam_fora_e_acabam_em_aviso() {
         let vezes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let v = vezes.clone();
-        let criar: Criar = std::sync::Arc::new(move |_| { v.fetch_add(1, std::sync::atomic::Ordering::SeqCst); Err("ocupado".into()) });
+        let criar: Criar = std::sync::Arc::new(move |_, _| { v.fetch_add(1, std::sync::atomic::Ordering::SeqCst); Err("ocupado".into()) });
         let mut esperas = Vec::new();
         let r = abrir_com_tentativas(&[5, 6, 7], Duration::from_secs(2), |tarefa| { std::thread::spawn(tarefa); }, criar,
             |_, _| {}, |ms| esperas.push(ms));
         assert_eq!(r, Err(Falha::Erros));
         assert_eq!(vezes.load(std::sync::atomic::Ordering::SeqCst), 4);
         assert_eq!(esperas, [5, 6, 7]);
-        let criar: Criar = std::sync::Arc::new(|t| if t < 3 { Err("ocupado".into()) } else { Ok(()) });
+        let criar: Criar = std::sync::Arc::new(|t, _| if t < 3 { Err("ocupado".into()) } else { Ok(()) });
         let r = abrir_com_tentativas(&[1, 1, 1], Duration::from_secs(2), |tarefa| { std::thread::spawn(tarefa); }, criar,
             |_, _| {}, |_| {});
         assert_eq!(r, Ok(3));

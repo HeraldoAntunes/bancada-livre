@@ -209,16 +209,10 @@ function componentesFortes(units: string[], adj: Map<string, string[]>): Map<str
   return grupo
 }
 
-/**
- * Simula o circuito. `overrides` substitui o estado de fontes interativas
- * (usado pela geração de tabela-verdade sem mutar o circuito): chave pelo id do
- * componente; posição do banco de chaves pelo pino (`id:out2`).
- */
-export function simulate(
-  components: CircuitComponent[],
-  wires: Wire[],
-  overrides?: Map<string, 0 | 1>,
-): SimResult {
+/** O que a simulação tira só da montagem: não muda com as entradas, e serve para todas as linhas de uma tabela. */
+export type Montagem = ReturnType<typeof prepararMontagem>
+
+export function prepararMontagem(components: CircuitComponent[], wires: Wire[]) {
   const byId = new Map(components.map((c) => [c.id, c]))
 
   // Fios agrupados por pino de destino (para detectar conflito de drivers).
@@ -252,8 +246,25 @@ export function simulate(
     }
   }
   const inOrder = new Set(order)
+  return { byId, driversByTarget, conflictPins, graph, order, inOrder }
+}
 
-  const pins = new Map<string, Signal>()
+/**
+ * Simula o circuito. `overrides` substitui o estado de fontes interativas
+ * (usado pela geração de tabela-verdade sem mutar o circuito): chave pelo id do
+ * componente; posição do banco de chaves pelo pino (`id:out2`). `montagem`: a de `prepararMontagem` para estes mesmos
+ * componentes e fios, para não refazê-la a cada linha da tabela.
+ */
+export function simulate(
+  components: CircuitComponent[],
+  wires: Wire[],
+  overrides?: Map<string, 0 | 1>,
+  montagem: Montagem = prepararMontagem(components, wires),
+): SimResult {
+  const { byId, driversByTarget, conflictPins, graph, order, inOrder } = montagem
+  let pins = new Map<string, Signal>()
+  /** Valor lido de cada entrada atrasada; vazio na primeira conta, em que elas ficam em repouso. */
+  let atrasadas = new Map<string, Signal>()
 
   const readInput = (compId: string, pin: string): Signal => {
     const k = pinKey(compId, pin)
@@ -264,7 +275,7 @@ export function simulate(
     return pins.get(pinKey(d.from.comp, d.from.pin)) ?? 'X'
   }
 
-  for (const u of order) {
+  const avaliar = () => { for (const u of order) {
     const c = byId.get(graph.unitComp.get(u)!)!
     const gate = graph.icGate.get(u)
     const func = graph.icFunc.get(u)
@@ -278,7 +289,7 @@ export function simulate(
       if (graph.seqSaida.has(u)) {
         const asinc = seq.assincronas.map((n) => {
           // entrada atrasada: a saída vem do estado guardado (1 é o nível de repouso das entradas ativas em 0)
-          if (graph.assincronasAtrasadas.has(pinKey(c.id, `p${n}`))) return 1
+          if (graph.assincronasAtrasadas.has(pinKey(c.id, `p${n}`))) return atrasadas.get(pinKey(c.id, `p${n}`)) ?? 1
           const v = readInput(c.id, `p${n}`)
           pins.set(pinKey(c.id, `p${n}`), v)
           return v
@@ -321,7 +332,7 @@ export function simulate(
     } else if (isSeq(c.type)) {
       if (graph.seqSaida.has(u)) {
         const lidos = entradasAssincronas(c.type).map((p) => {
-          if (graph.assincronasAtrasadas.has(pinKey(c.id, p))) return undefined
+          if (graph.assincronasAtrasadas.has(pinKey(c.id, p))) return atrasadas.get(pinKey(c.id, p))
           const v = readInput(c.id, p)
           pins.set(pinKey(c.id, p), v)
           return v
@@ -363,6 +374,24 @@ export function simulate(
   for (const k of graph.assincronasAtrasadas) {
     const i = k.lastIndexOf(':')
     pins.set(k, readInput(k.slice(0, i), k.slice(i + 1)))
+  }
+  }
+  avaliar()
+  // Uma entrada atrasada que ficou ativa muda as saídas do próprio chip (PR e CLR em 0 juntos: as duas em 1). A conta se
+  // repete com o valor lido; se ele se confirma, vale. Se não, o laço muda com o tempo (um contador que se limpa), e vale
+  // a primeira conta: quem resolve é o assentamento, rodada a rodada.
+  if (graph.assincronasAtrasadas.size > 0) {
+    const primeira = pins
+    const lidas = () => new Map([...graph.assincronasAtrasadas].map((k) => [k, pins.get(k)!]))
+    let confirmou = false
+    for (let i = 0; i < 4 && !confirmou; i++) {
+      const usadas = lidas()
+      atrasadas = usadas
+      pins = new Map()
+      avaliar()
+      confirmou = [...usadas].every(([k, v]) => pins.get(k) === v)
+    }
+    if (!confirmou) pins = primeira
   }
 
   // Unidades em laço: pinos viram 'E'; o componente dono entra no aviso.

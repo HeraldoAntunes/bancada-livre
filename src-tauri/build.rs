@@ -6,8 +6,8 @@
 // controles comuns 6 continuam. O arquivo é só ASCII e sem comentário: um acento dentro dele quebra a abertura do exe
 // ("configuração lado a lado incorreta", erro 14001). O teste `manifesto_completo_e_so_ascii`, em main.rs, confere.
 /// Os comandos que a página pode chamar: os mesmos do generate_handler! do main.rs (o teste do projeto confere).
-const COMANDOS: [&str; 6] = ["salvar_circuito", "migrar_circuitos", "ver_versao_nova", "fechar", "fechar_sem_gravar",
-    "abertura_pronta"];
+const COMANDOS: [&str; 7] = ["salvar_circuito", "migrar_circuitos", "ver_versao_nova", "fechar", "fechar_sem_gravar",
+    "abertura_pronta", "abrir_preservadas"];
 
 fn main() {
     println!("cargo:rerun-if-changed=bancada.manifest");

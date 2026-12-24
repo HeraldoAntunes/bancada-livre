@@ -35,9 +35,32 @@ pub fn abrir_pagina_versoes() {
     unsafe { ShellExecuteW(0, largo("open").as_ptr(), url.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
 }
 
+pub fn abrir_pasta(pasta: &std::path::Path) {
+    use std::os::windows::ffi::OsStrExt;
+    if !pasta.is_dir() { return; }
+    let p: Vec<u16> = pasta.as_os_str().encode_wide().chain([0]).collect();
+    unsafe { ShellExecuteW(0, largo("open").as_ptr(), p.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+}
+
 /// Caixa de pergunta do Windows; devolve o botão escolhido (6 = Sim).
 pub fn perguntar(texto: &str, tipo: u32) -> i32 {
     unsafe { MessageBoxW(0, largo(texto).as_ptr(), largo("Bancada Livre").as_ptr(), tipo) }
+}
+
+/// O que a pessoa escolheu com o arquivo do circuito preso por outro programa.
+pub enum ArquivoPreso { TentarDeNovo, Continuar, Fechar }
+
+/// Cancelar, Tentar e Continuar (os nomes que o Windows dá aos botões). Com BANCADA_SEM_CAIXAS, o texto vai para o arquivo dela, e a abertura continua.
+pub fn perguntar_do_arquivo_preso(texto: &str) -> ArquivoPreso {
+    if std::env::var_os("BANCADA_SEM_CAIXAS").is_some() {
+        avisar_erro(texto);
+        return ArquivoPreso::Continuar;
+    }
+    match perguntar(texto, 0x6 | 0x30 | 0x100) {        // MB_CANCELTRYCONTINUE, alerta, "Tentar" já escolhido
+        10 => ArquivoPreso::TentarDeNovo,
+        11 => ArquivoPreso::Continuar,
+        _ => ArquivoPreso::Fechar,
+    }
 }
 
 /// Aviso de erro. Com a variável BANCADA_SEM_CAIXAS (um caminho de arquivo), vai para esse arquivo em vez de virar
@@ -129,6 +152,38 @@ pub fn janela_unica(dados: &std::path::Path, espera: std::time::Duration) -> boo
     }
     avisar_erro("O Bancada Livre já está aberto nesta conta. Use a janela que já está aberta.");
     false
+}
+
+// ---- janela atrasada ----
+#[link(name = "user32")]
+extern "system" {
+    fn FindWindowExW(pai: isize, depois: isize, classe: *const u16, titulo: *const u16) -> isize;
+    fn GetWindowThreadProcessId(h: isize, pid: *mut u32) -> u32;
+    fn ShowWindowAsync(h: isize, como: i32) -> i32;
+}
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(h: isize, atributo: u32, valor: *const std::ffi::c_void, tam: u32) -> i32;
+}
+
+/// Tira de vista a janela do simulador deste processo, sem esperar pela thread dela, que pode estar presa na criação:
+/// o Windows deixa de desenhá-la na hora (DWMWA_CLOAK), e ela é escondida quando a thread voltar a atender. Devolve
+/// quantas achou.
+pub fn esconder_janela_deste_programa() -> usize {
+    let classe = largo("Tauri Window");
+    let (mut h, mut quantas) = (0, 0);
+    loop {
+        h = unsafe { FindWindowExW(0, h, classe.as_ptr(), std::ptr::null()) };
+        if h == 0 { return quantas; }
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(h, &mut pid);
+            if pid != std::process::id() { continue; }
+            DwmSetWindowAttribute(h, 13, &1i32 as *const i32 as *const std::ffi::c_void, 4);
+            ShowWindowAsync(h, 0);      // SW_HIDE
+        }
+        quantas += 1;
+    }
 }
 
 // ---- WebView2 órfão ----
@@ -311,6 +366,47 @@ pub fn avisar_sem_webview2() {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    // resto do N-02: a partir da 2ª tentativa a janela nasce visível, e com o aviso de falha na tela ela tem de sumir mesmo
+    // com a própria thread presa. Janela de teste fora da área visível.
+    #[cfg(windows)]
+    #[test]
+    fn janela_de_thread_presa_some_na_hora() {
+        #[link(name = "user32")]
+        extern "system" {
+            fn RegisterClassW(c: *const ClasseDeJanela) -> u16;
+            fn DefWindowProcW(h: isize, m: u32, w: usize, l: isize) -> isize;
+            fn CreateWindowExW(ex: u32, classe: *const u16, titulo: *const u16, estilo: u32, x: i32, y: i32, l: i32, a: i32,
+                pai: isize, menu: isize, modulo: isize, extra: *const std::ffi::c_void) -> isize;
+        }
+        #[link(name = "dwmapi")]
+        extern "system" { fn DwmGetWindowAttribute(h: isize, atributo: u32, valor: *mut i32, tam: u32) -> i32; }
+        #[repr(C)]
+        struct ClasseDeJanela { estilo: u32, proc: unsafe extern "system" fn(isize, u32, usize, isize) -> isize, a: i32, b: i32,
+            modulo: isize, icone: isize, cursor: isize, fundo: isize, menu: *const u16, nome: *const u16 }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let nome = largo("Tauri Window");
+            let c = ClasseDeJanela { estilo: 0, proc: DefWindowProcW, a: 0, b: 0, modulo: 0, icone: 0, cursor: 0, fundo: 0,
+                menu: std::ptr::null(), nome: nome.as_ptr() };
+            // WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WS_POPUP | WS_VISIBLE
+            let h = unsafe {
+                RegisterClassW(&c);
+                CreateWindowExW(0x0800_0080, nome.as_ptr(), nome.as_ptr(), 0x9000_0000, -32000, -32000, 8, 8, 0, 0, 0, std::ptr::null())
+            };
+            let _ = tx.send(h);
+            std::thread::sleep(std::time::Duration::from_secs(20));     // não atende mais nenhuma mensagem
+        });
+        let h = rx.recv().unwrap();
+        assert_ne!(h, 0);
+        let oculta = || { let mut v = 0; assert_eq!(unsafe { DwmGetWindowAttribute(h, 14, &mut v, 4) }, 0); v != 0 };
+        assert!(!oculta());
+        let inicio = std::time::Instant::now();
+        assert_eq!(esconder_janela_deste_programa(), 1);
+        assert!(inicio.elapsed() < std::time::Duration::from_secs(2), "esperou pela thread presa");
+        assert!(oculta(), "a janela continuou à vista");
+    }
+
 
     // o Edge vem no Windows assinado pela Microsoft; este próprio teste não é assinado
     #[test]

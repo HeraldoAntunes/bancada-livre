@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "padrao",
-  "description": "A janela do simulador chama só os 6 comandos do próprio programa (salvar_circuito, migrar_circuitos, ver_versao_nova, fechar, fechar_sem_gravar e abertura_pronta), um por um, sem as permissões dos plugins do núcleo do Tauri",
+  "description": "A janela do simulador chama só os 7 comandos do próprio programa (salvar_circuito, migrar_circuitos, ver_versao_nova, fechar, fechar_sem_gravar, abertura_pronta e abrir_preservadas), um por um, sem as permissões dos plugins do núcleo do Tauri",
   "windows": ["principal"],
   "permissions": [
     "allow-salvar-circuito",
@@ -9,6 +9,7 @@
     "allow-ver-versao-nova",
     "allow-fechar",
     "allow-fechar-sem-gravar",
-    "allow-abertura-pronta"
+    "allow-abertura-pronta",
+    "allow-abrir-preservadas"
   ]
 }

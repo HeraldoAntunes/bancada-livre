@@ -5,9 +5,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { mintermExpression } from '../engine/expression'
 import { conferir, MAX_CSV_CHARS, resumoConferencia } from '../engine/gabarito'
 import { temMemoria } from '../engine/sequencial'
-import { circuitTruthTable, estadoDaColuna, inputColumns, outputColumns } from '../engine/truthTable'
+import { chaveDaTabela, estadoDaColuna, inputColumns, outputColumns, tabelaDaTela } from '../engine/truthTable'
 import type { Signal } from '../engine/types'
-import { useCircuit } from '../state/store'
+import { relogioRodando, useCircuit } from '../state/store'
 import { executarNaTela as cmd, registrar } from '../comandos'
 
 export function SignalCell({ v }: { v: Signal | string }) {
@@ -18,26 +18,15 @@ export function TabelaDoCircuito() {
   const components = useCircuit((s) => s.components)
   const wires = useCircuit((s) => s.wires)
 
-  // A tabela do circuito depende da topologia — e do estado do CLOCK, que não é
-  // varrido pelas 2^n combinações (chaves, botões, bancos e contadores são); posições,
-  // estados de chaves e a contagem continuam fora da chave.
-  const logicKey = JSON.stringify([
-    components.map((c) => [
-      c.id,
-      c.type,
-      c.inputs,
-      c.label,
-      c.mode,
-      c.bits,
-      c.type === 'CLOCK' ? c.state : null,
-    ]),
-    wires.map((w) => [w.from.comp, w.from.pin, w.to.comp, w.to.pin]),
-  ])
+  // refaz a tabela quando muda algo que conta, também o modelo do CI e o estado guardado dos flip-flops; arrastar uma peça
+  // ou mexer numa chave não refaz
+  const chave = chaveDaTabela(components, wires)
+  const montagem = chaveDaTabela(components, wires, true)
   const inputComps = inputColumns(components)
   const hasOutputs = outputColumns(components).length > 0
   const auto = inputComps.length <= 5
   const [wantBig, setWantBig] = useState(false)
-  useEffect(() => setWantBig(false), [logicKey])
+  useEffect(() => setWantBig(false), [montagem])
   // circuito com mais de 5 entradas: a tabela só aparece quando pedida (botão ou comando)
   useEffect(
     () =>
@@ -49,16 +38,27 @@ export function TabelaDoCircuito() {
     [],
   )
 
-  const table = useMemo(
-    () => (auto || wantBig ? circuitTruthTable(components, wires, 8) : null),
-    // deps deliberadamente pela chave lógica: posição/estado não alteram a tabela
+  const rodando = useCircuit(relogioRodando)
+  const [refazer, setRefazer] = useState(0)
+  const daTela = useMemo(
+    () => (auto || wantBig ? tabelaDaTela(chave, montagem, components, wires, rodando) : null),
+    // deps deliberadamente pela chave: `components` muda também com o que não altera a tabela
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [logicKey, wantBig, auto],
+    [chave, wantBig, auto, rodando, refazer],
   )
+  const table = daTela?.tabela ?? null
+  const pesada = daTela?.pesada ?? false
+  // uma tabela pesada que ficou para trás é refeita mesmo que o circuito não mude mais
+  const faltam = daTela?.faltam ?? 0
+  useEffect(() => {
+    if (faltam <= 0) return
+    const t = window.setTimeout(() => setRefazer((n) => n + 1), faltam)
+    return () => window.clearTimeout(t)
+  }, [faltam, refazer])
 
   const currentKey = inputComps.map(estadoDaColuna).join('')
   const gabarito = useCircuit((s) => s.gabarito)
-  const conferencia = useMemo(() => (gabarito && table ? conferir(gabarito, table) : null), [gabarito, table])
+  const conferencia = useMemo(() => (gabarito && table && !pesada ? conferir(gabarito, table) : null), [gabarito, table, pesada])
   /** Erros de cada linha da tabela (pela combinação), para marcar as células que não batem. */
   const resumo = conferencia ? resumoConferencia(conferencia) : null
   const errosDaLinha = new Map(conferencia?.linhas.map((l) => [l.entradas.join(''), l.erros]) ?? [])
@@ -107,6 +107,12 @@ export function TabelaDoCircuito() {
               Clique em uma linha para aplicar os estados ao circuito.
               {components.some((c) => c.type === 'COUNTER') && ' As colunas .Q são os bits do contador: cada linha é uma contagem.'}
             </p>
+            {pesada && (
+              <p className="hint">
+                Com o clock rodando, a tabela deste circuito é refeita só algumas vezes por segundo e pode estar atrasada.
+                Pause o clock para ver a de agora{gabarito ? ' e conferir com o gabarito' : ''}.
+              </p>
+            )}
             <div className="tt-scroll">
               <table className="tt">
                 <thead>

@@ -21,7 +21,7 @@ problema. Para abrir: clique em **Mais informações** e depois em **Executar as
 - **Privacidade do componente da janela.** O WebView2 pode abrir conexões próprias com a Microsoft, mesmo com as
   restrições configuradas pelo programa. Não há garantia de ausência total de tráfego. O botão de verificar versão
   abre a página do projeto no navegador somente quando acionado.
-- **Arquivos de circuito validados.** Antes de abrir um circuito, a página confere o tamanho (teto de 2 milhões de
+- **Arquivos de circuito validados.** Antes de abrir um circuito, a página confere o tamanho (teto de 8 milhões de
   caracteres), os tipos, os pinos, os fios e as posições, e recusa o que estiver fora disso sem mexer na bancada; os
   textos do arquivo aparecem sempre como texto, nunca como código. Detalhes em
   [ARQUITETURA.md](../docs/ARQUITETURA.md#arquivo-de-circuito-json).

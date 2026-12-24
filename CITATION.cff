@@ -10,8 +10,8 @@ abstract: >-
   portas lógicas, CIs da série 74xx com pinagem real, flip-flops, LEDs e displays de 7 segmentos e vê o sinal propagar,
   com tabela-verdade automática, expressão booleana, mapa de Karnaugh, linha do tempo e conferência por gabarito. Roda
   no navegador, num único arquivo HTML, ou como programa do Windows com janela própria.
-version: "2.2.0"
-date-released: "2026-12-16"
+version: "2.2.1"
+date-released: "2026-12-24"
 doi: "10.5281/zenodo.23696269"
 authors:
   - given-names: "Heraldo"

@@ -73,7 +73,7 @@ arquivo sem eles abre como antes, e valores fora disso são recusados. Os tipos 
 `FF_SR`, `LATCH_D` e os chips 7474, 7476, 74161 e 74164) não abrem nas versões 1.0.x.
 
 O campo `version` é o compromisso com quem já tem arquivos salvos: mudança que impeça abrir circuitos antigos só
-numa versão nova do primeiro número do programa. O circuito tem teto de 2 milhões de caracteres, com até 128
+numa versão nova do primeiro número do programa. O circuito tem teto de 8 milhões de caracteres, com até 128
 caracteres adicionais para o envelope de salvamento. A leitura limita o texto antes do `JSON.parse` e confere
 também o teto do circuito após descontar os metadados, tanto na abertura manual quanto na recuperação automática.
 A estrutura é validada antes de carregar:
@@ -90,7 +90,20 @@ Cancelar a seleção invalida a leitura pendente; limpar, editar ou desfazer tam
 `salvamento: { hora, revisao }`: dois inteiros seguros não negativos, com hora em milissegundos desde 1970.
 Cada conteúdo preparado recebe uma revisão maior que as revisões conhecidas de candidatos válidos.
 Uma repetição do mesmo salvamento reutiliza os mesmos bytes; falhar numa fonte não confirma essa fonte.
-O mesmo envelope é enviado ao arquivo nativo por `salvar_circuito({ texto })`.
+O mesmo envelope é enviado ao arquivo nativo por `salvar_circuito({ texto })`. Se a página recusou alguma cópia nativa ao
+abrir, a primeira gravação leva também `recusadas`, e o Rust guarda os bytes delas em `copias-preservadas` antes de gravar.
+O arquivo principal estragado, ou preso por outro programa na abertura, também é guardado assim, e a página recebe
+`window.__BANCADA_PRINCIPAL_PULADA__` para avisar a pessoa.
+A mesma regra vale para todas as cópias nativas (principal, anterior e temporários), na gravação e na migração: elas só são
+trocadas ou apagadas pela `Porta` de `salvamento.rs`, que antes guarda em `copias-preservadas` os bytes de toda cópia que não
+esteja provadamente superada pela nova, já relida do disco. A que não pode ser lida ou guardada na hora fica no lugar.
+
+A prova é a linhagem (`src/state/linhagem.ts`): cada abertura tem um id, e o envelope leva, na raiz, `linhagem: { id, n, veio,
+lugar, vistas?, semLer? }`, com as aberturas de que descende e a última gravação de cada uma. A revisão só compara cópias da mesma linha;
+entre linhas diferentes a pessoa escolhe. Com uma cópia presa ao abrir, a página recebe `window.__BANCADA_COPIA_PRESA__`, avisa e
+grava com `semLer`: se a cópia aparecer depois, abre o trabalho mais recente, com aviso, e a outra vai para `copias-recuperadas`.
+`vistas` e `semLer` só valem onde
+`lugar` confere com `window.__BANCADA_LUGAR__` (computador, caminho e criação da pasta). As versões anteriores ignoram o campo. `__BANCADA_PRESERVADAS__` traz o tamanho da pasta, que nunca é limpa pelo programa.
 O arquivo exportado pelo botão **Salvar** continua sendo o circuito, sem esses metadados automáticos.
 
 No Windows, as fontes são `%LOCALAPPDATA%\Bancada Livre\circuito.json`, a reserva `circuito-anterior.json`
@@ -129,6 +142,8 @@ O arquivo principal e o storage têm rótulos próprios; reservas usam `origem` 
 A escolha manual e a abertura silenciosa abrem o circuito e agendam a primeira gravação.
 As outras versões continuam preservadas.
 Fechar sem escolher não escreve sobre as fontes, mesmo se houver edição por comando; a pergunta volta ao reabrir.
+No navegador, as versões não escolhidas na pergunta vão para `simulador-portas:copias-recuperadas` antes que a gravação troque
+ou apague qualquer chave; a janela Sobre as lista (`recuperacao.guardadas`) e abre (`recuperacao.abrir_guardada({ indice })`).
 Os comandos da janela são `recuperacao.listar`, `recuperacao.escolher({ indice })` (índice a partir de zero)
 e `recuperacao.adiar`; no programa, adiar chama `fechar_sem_gravar`.
 

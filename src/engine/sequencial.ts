@@ -10,8 +10,14 @@ import { isSeq, pinKey, type CircuitComponent, type SeqType, type Signal, type W
 /** Estado guardado de um elemento de memória. */
 export type Estado = 0 | 1 | 'X'
 
-/** Repetições máximas do assentamento: passar disso é oscilação (ex.: trava ligada à própria saída invertida). */
-export const MAX_ASSENTAR = 64
+/**
+ * Rodadas do assentamento: passar do limite é oscilação (ex.: trava ligada à própria saída invertida). Numa cadeia, a
+ * mudança anda um elemento por rodada, e a última rodada só confirma que tudo parou: com mais de 63 elementos, o limite
+ * cresce com eles.
+ */
+const MIN_ASSENTAR = 64
+const limiteDeRodadas = (components: CircuitComponent[]) => Math.max(MIN_ASSENTAR, 1 + components.reduce(
+  (n, c) => n + (!temMemoria(c) ? 0 : c.type === 'IC' ? chipOf(c).seq!.bits : 1), 0))
 
 function inverso(v: Estado): Estado {
   return v === 'X' ? 'X' : v === 1 ? 0 : 1
@@ -130,11 +136,15 @@ function passo(c: CircuitComponent, sim: SimResult): CircuitComponent {
 function comSoltura(sim: SimResult, anterior: SimResult | null, porId: Map<string, CircuitComponent>): SimResult {
   if (!anterior || sim.atrasadas.size === 0) return sim
   const pins = new Map(sim.pins)
+  let segurou = false
   for (const k of sim.atrasadas) {
     const ativo = porId.get(k.slice(0, k.lastIndexOf(':')))?.type === 'IC' ? 0 : 1
-    if (anterior.pins.get(k) === ativo) pins.set(k, ativo)
+    if (anterior.pins.get(k) === ativo && pins.get(k) !== ativo) {
+      pins.set(k, ativo)
+      segurou = true
+    }
   }
-  return { ...sim, pins }
+  return segurou ? { ...sim, pins } : sim
 }
 
 export interface Assentado {
@@ -143,41 +153,77 @@ export interface Assentado {
   oscilando: Set<string>
 }
 
+/** O elemento com os bits que oscilam presos em X; o mesmo objeto se já estava assim. */
+function comPresos(c: CircuitComponent, bits: Set<number> | undefined): CircuitComponent {
+  if (!bits) return c
+  if (c.type !== 'IC') return c.q === 'X' ? c : { ...c, q: 'X' }
+  const estado = c.estadoCi ?? Array<0>(chipOf(c).seq!.bits).fill(0)
+  return estado.every((v, i) => !bits.has(i) || v === 'X')
+    ? c
+    : { ...c, estadoCi: estado.map((v, i) => (bits.has(i) ? 'X' : v)) }
+}
+
+/** Mesmo estado guardado e mesmo nível de clock visto. */
+function igualA(a: CircuitComponent, b: CircuitComponent): boolean {
+  const lista = (x?: readonly unknown[], y?: readonly unknown[]) => x === y || (!!x && !!y && x.every((v, i) => v === y[i]))
+  return a === b || (a.q === b.q && a.clkVisto === b.clkVisto && lista(a.estadoCi, b.estadoCi) && lista(a.clksVistos, b.clksVistos))
+}
+
+/** Bits de estado que mudaram de uma rodada para a outra (num flip-flop solto, o bit 0). */
+function bitsQueMudaram(antes: CircuitComponent, agora: CircuitComponent): number[] {
+  if (agora.type !== 'IC') return antes.q === agora.q ? [] : [0]
+  return (agora.estadoCi ?? []).flatMap((v, i) => (v === (antes.estadoCi?.[i] ?? 0) ? [] : [i]))
+}
+
+/** Depois destas fases, tudo o que ainda mudou em alguma rodada da fase é dado como oscilando, para a conta acabar. */
+const FASES_FINAS = 4
+
 /**
  * Atualiza o estado de todos os elementos de memória até o circuito parar de mudar. Devolve o mesmo array quando
  * nada muda, para o estado do programa não disparar outra rodada à toa.
+ *
+ * A conta sempre acaba: o que não para de mudar no limite de rodadas fica preso em X, e o resto do circuito é assentado
+ * de novo com ele assim. Cada fase prende ao menos um bit novo, então há no máximo uma fase por bit.
  */
 export function assentar(components: CircuitComponent[], wires: Wire[]): Assentado {
-  const oscilando = new Set<string>()
-  if (!components.some(temMemoria)) return { components, oscilando }
-  let atual = components
-  let anterior: SimResult | null = null
-  const porId = new Map(components.map((c) => [c.id, c]))
-  for (let i = 0; i < MAX_ASSENTAR; i++) {
-    const simulado = simulate(atual, wires)
-    const sim = comSoltura(simulado, anterior, porId)
-    anterior = simulado
-    let mudou = false
-    const prox = atual.map((c) => {
-      if (!temMemoria(c)) return c
-      const n = passo(c, sim)
-      if (n !== c) mudou = true
-      return n
-    })
-    if (!mudou) return { components: atual, oscilando }
-    if (i === MAX_ASSENTAR - 1) {
-      prox.forEach((c, j) => {
-        if (c !== atual[j]) oscilando.add(c.id)
-      })
-    }
-    atual = prox
+  const presos = new Map<string, Set<number>>()
+  const fim = (atual: CircuitComponent[]): Assentado => {
+    // o que foi e voltou ao mesmo valor não mudou: fica o objeto de antes
+    const voltou = atual.map((c, j) => (igualA(c, components[j]) ? components[j] : c))
+    return { components: voltou.every((c, j) => c === components[j]) ? components : voltou, oscilando: new Set(presos.keys()) }
   }
-  return {
-    components: atual.map((c) => {
-      if (!oscilando.has(c.id)) return c
-      if (c.type === 'IC') return { ...c, estadoCi: (c.estadoCi ?? []).map(() => 'X' as const) }
-      return { ...c, q: 'X' as const }
-    }),
-    oscilando,
+  if (!components.some(temMemoria)) return fim(components)
+  const prender = (antes: CircuitComponent[], agora: CircuitComponent[]) => {
+    agora.forEach((c, j) => {
+      for (const b of c === antes[j] ? [] : bitsQueMudaram(antes[j], c)) presos.set(c.id, (presos.get(c.id) ?? new Set()).add(b))
+    })
+  }
+  const porId = new Map(components.map((c) => [c.id, c]))
+  const limite = limiteDeRodadas(components)
+  let atual = components
+  for (let fase = 0; ; fase++) {
+    let anterior: SimResult | null = null
+    for (let i = 0; i < limite; i++) {
+      const simulado = simulate(atual, wires)
+      const sim = comSoltura(simulado, anterior, porId)
+      anterior = simulado
+      let mudou = false
+      const prox = atual.map((c) => {
+        if (!temMemoria(c)) return c
+        const n = comPresos(passo(c, sim), presos.get(c.id))
+        if (igualA(n, c)) return c
+        mudou = true
+        return n
+      })
+      // com uma entrada ainda segurada pela rodada anterior, falta ver o circuito com ela solta
+      if (!mudou && sim === simulado) return fim(atual)
+      if (i === limite - 1 || fase >= FASES_FINAS) prender(atual, prox)
+      atual = prox
+    }
+    const antes = presos.size
+    const comX = atual.map((c) => comPresos(c, presos.get(c.id)))
+    // só o nível de clock visto não para (o estado, sim): não há o que prender, e o circuito fica como está
+    if (antes === presos.size && comX.every((c, j) => c === atual[j])) return fim(atual)
+    atual = comX
   }
 }

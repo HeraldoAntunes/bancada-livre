@@ -7,7 +7,7 @@ Um passeio pelo programa, do primeiro circuito ao uso em sala. Para baixar, veja
 
 - **Barra de cima:** as abas da paleta (**ENTRADAS**, **PORTAS**, **MEMÓRIA**, **SAÍDAS** e **CIs**) e os botões em
   três grupos: **Arquivo** (Abrir, Salvar, PNG, SVG), **Editar** (desfazer, refazer, Limpar tudo) e **Aula**
-  (Exemplos, Passo a passo, Tabela, Tempo, Guia de CIs e `Aa`, que mostra o nome das portas). O número da versão abre a janela **Sobre**, onde o botão **Ver se há versão nova** abre a página de
+  (Exemplos, Passo a passo, Tabela, Tempo, Guia de CIs e `Aa`, que mostra o nome das portas). O número da versão abre a janela **Sobre**, onde ficam as **Versões guardadas** (quando há) e o botão **Ver se há versão nova** abre a página de
   versões no navegador (o programa não consulta a internet sozinho).
 - **Paleta, à esquerda:** os componentes da aba escolhida.
 - **Bancada, no meio:** onde o circuito é montado.
@@ -122,6 +122,8 @@ reduz e `Ctrl+0` faz o mesmo que **Ajustar**.
 - **PNG** baixa uma imagem do circuito inteiro; **SVG** baixa o desenho vetorial, nítido em qualquer tamanho, bom
   para prova e slides.
 - Circuitos com as peças novas da 2.0 (flip-flops, trava e CIs sequenciais) não abrem nas versões 1.0.x.
+- Circuitos salvos na 1.0.x abrem aqui com as mesmas peças e ligações. Só não abre um circuito com peça a mais de 1 milhão
+  de pixels da origem, posição que só um comando alcançava até a 2.1.2.
 
 ## 12. Em sala de aula
 

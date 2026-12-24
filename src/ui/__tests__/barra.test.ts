@@ -22,6 +22,13 @@ describe('barra superior em tela estreita', () => {
     expect(regra('.app')).toMatch(/grid-template-rows:\s*minmax\(52px, auto\)/)
   })
 
+  // F8-01 (auditoria da 2.2.1-rc.8): com 28 px fixos, o aviso comprido saía cortado e a página ganhava barra de rolagem.
+  // A medida de verdade, no Edge, está em instalador/testar-rodape.mjs
+  it('a linha do rodapé cresce com os avisos, e a da bancada cede o espaço', () => {
+    expect(regra('.app')).toMatch(/grid-template-rows:.*minmax\(0, 1fr\) minmax\(28px, auto\);/)
+    expect(regra('.status')).not.toMatch(/(^|\s)(height|max-height|overflow|white-space):/)
+  })
+
   it('a caixa de Exemplos tem largura própria, sem crescer com o nome do exemplo mais longo', () => {
     expect(regra('.topbar .exemplos')).toMatch(/width:\s*\d+px/)
   })

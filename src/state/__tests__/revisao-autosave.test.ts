@@ -19,24 +19,35 @@ async function ambiente(local: string | null, nativos: { texto: string; hora: nu
   const invoke = vi.fn<(comando: string, args?: Record<string, unknown>) => Promise<unknown>>(async () => ({ ok: true }))
   vi.stubGlobal('localStorage', { getItem: (k: string) => data.get(k) ?? null,
     setItem: (k: string, v: string) => data.set(k, v) })
-  vi.stubGlobal('window', { ...janela(), __BANCADA_RESERVAS__: nativos, __TAURI__: { core: { invoke } } })
+  vi.stubGlobal('window', { ...janela(), __BANCADA_LUGAR__: 'aqui', __BANCADA_RESERVAS__: nativos, __TAURI__: { core: { invoke } } })
   const { useCircuit } = await import('../store')
   return { data, invoke, useCircuit }
 }
-it('reserva com data de arquivo nova e conteúdo velho perde para a maior revisão', async () => {
+// sem linhagem (até a 2.2.1-rc.6), revisão e hora precisam concordar; se não, a pessoa escolhe (F6-01). A data do arquivo não conta
+it('reserva com data de arquivo nova perde para a maior revisão; envelope de hora mais nova e revisão menor vira pergunta', async () => {
   const { useCircuit } = await ambiente(circuito('local', 4, 99999), [
     { texto: circuito('atual', 8, 20), hora: 1 },
     { texto: circuito('reserva-velha', 7, 99999), hora: 999999 },
     { texto: circuito('temporario', 6, 999999), hora: 9999999 },
   ])
-  expect(useCircuit.getState().components.map(c => c.id)).toEqual(['atual'])
+  expect(useCircuit.getState().components).toEqual([])
+  // a `local` perde nos dois números para o `temporario`, mas é a da janela: já que se pergunta, entra também (F7-02)
+  expect(useCircuit.getState().recuperacao).toHaveLength(4)
+  vi.resetModules()
+  const { useCircuit: concorda } = await ambiente(circuito('local', 4, 10), [
+    { texto: circuito('atual', 8, 20), hora: 1 },
+    { texto: circuito('reserva-velha', 7, 19), hora: 999999 },
+    { texto: circuito('temporario', 6, 18), hora: 9999999 },
+  ])
+  expect(concorda.getState().components.map(c => c.id)).toEqual(['atual'])
 })
-it('empate de revisão usa a hora do envelope, ignorando mtime e posição da cópia', async () => {
+it('empate de revisão com conteúdos diferentes: nenhuma descende da outra, e a pessoa escolhe', async () => {
   const { useCircuit } = await ambiente(circuito('local', 8, 30), [
     { texto: circuito('antigo', 8, 20), hora: 999999 },
     { texto: circuito('novo', 8, 40), hora: 1 },
   ])
-  expect(useCircuit.getState().components.map(c => c.id)).toEqual(['novo'])
+  expect(useCircuit.getState().components).toEqual([])
+  expect(useCircuit.getState().recuperacao).toHaveLength(3)
 })
 it('legado divergente exige escolha mesmo com revisão maior no envelope', async () => {
   const { useCircuit } = await ambiente(circuito('local', 1, 0), [
@@ -50,7 +61,7 @@ it('legado divergente exige escolha mesmo com revisão maior no envelope', async
 it('só inclui revisões de cópias completamente válidas no máximo da próxima gravação', async () => {
   const ruim = JSON.parse(circuito('invalido', 90, 99999))
   ruim.components[0].type = 'TIPO_INEXISTENTE'
-  const { useCircuit, data, invoke } = await ambiente(circuito('local', 2, 1000), [
+  const { useCircuit, data, invoke } = await ambiente(circuito('local', 2, 10), [
     { texto: JSON.stringify(ruim), hora: 999999 },
     { texto: circuito('integro', 7, 20), hora: 1 },
   ])
@@ -59,7 +70,8 @@ it('só inclui revisões de cópias completamente válidas no máximo da próxim
   await vi.advanceTimersByTimeAsync(401)
   const texto = data.get(KEY)!
   expect(JSON.parse(texto).salvamento).toEqual({ hora: 10400, revisao: 8 })
-  expect(invoke).toHaveBeenCalledWith('salvar_circuito', { texto })
+  // a cópia que não abriu vai junto, e a do navegador, sem linhagem, que perdeu só pelos números: o programa guarda os bytes antes
+  expect(invoke).toHaveBeenCalledWith('salvar_circuito', { texto, recusadas: [JSON.stringify(ruim), circuito('local', 2, 10)] })
 })
 it.each(['tipo', 'id', 'coordenada', 'rotulo', 'fio'])('revisão saturada em cópia inválida (%s) não bloqueia a gravação', async (erro) => {
   const ruim = JSON.parse(circuito('invalido', Number.MAX_SAFE_INTEGER, 99999))
@@ -73,7 +85,7 @@ it.each(['tipo', 'id', 'coordenada', 'rotulo', 'fio'])('revisão saturada em có
   useCircuit.getState().addComponent('LED', 100, 0)
   await vi.advanceTimersByTimeAsync(401)
   expect(JSON.parse(data.get(KEY)!).salvamento.revisao).toBe(8)
-  expect(invoke).toHaveBeenCalledWith('salvar_circuito', { texto: data.get(KEY) })
+  expect(invoke).toHaveBeenCalledWith('salvar_circuito', { texto: data.get(KEY), recusadas: [JSON.stringify(ruim)] })
   expect(useCircuit.getState().falhaSalvamento).toBe('')
 })
 
@@ -173,6 +185,9 @@ it('registro de reinício com conteúdo diferente não substitui o candidato loc
   vi.stubGlobal('window', { ...janela(), __BANCADA_CIRCUITO__: circuito('outro', 1, 6),
     __BANCADA_REVISOES_REINICIADAS__: [{ original: old, envelope: circuito('trocado', 0, 5) }] })
   const { useCircuit } = await import('../store')
+  // revisão e hora discordam: a pessoa escolhe entre a cópia local, como ela é, e a do programa
+  expect(useCircuit.getState().recuperacao).toHaveLength(2)
+  useCircuit.getState().escolherRecuperacao(1)
   expect(useCircuit.getState().components.map(c => c.id)).toEqual(['limite'])
   expect(useCircuit.getState().avisoRecuperacao).toMatch(/contador.*limite/i)
 })

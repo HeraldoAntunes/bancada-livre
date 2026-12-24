@@ -3,7 +3,7 @@ import { useEffect, useMemo } from 'react'
 import { chipOf, icPowered } from '../engine/ics'
 import { propagationLevels, stepFilteredSim } from '../engine/propagation'
 import { simulate } from '../engine/simulate'
-import { useCircuit } from '../state/store'
+import { relogioRodando, useCircuit } from '../state/store'
 import { executarNaTela as cmd } from '../comandos'
 import { Palette } from './Palette'
 import { BarraPasso } from './BarraPasso'
@@ -23,13 +23,12 @@ export default function App() {
   const tabelaSolta = useCircuit((s) => s.tabelaSolta)
   const linhaAtiva = useCircuit((s) => s.linhaAtiva)
   const wires = useCircuit((s) => s.wires)
-  const clockRunning = useCircuit((s) => s.clockRunning)
+  const rodando = useCircuit(relogioRodando)
   const oscilando = useCircuit((s) => s.oscilando)
   const falhaSalvamento = useCircuit((s) => s.falhaSalvamento)
   const avisoRecuperacao = useCircuit((s) => s.avisoRecuperacao)
   const avisoRelogio = useCircuit((s) => s.avisoRelogio)
   const tickClocks = useCircuit((s) => s.tickClocks)
-  const hasClock = components.some((c) => c.type === 'CLOCK' || c.type === 'COUNTER')
   const tab = useCircuit((s) => s.abaPaleta)
 
   // Modo passo a passo: a onda de propagação avança nível a nível.
@@ -57,7 +56,7 @@ export default function App() {
   // Usa o tempo real decorrido (performance.now) — navegadores estrangulam timers em
   // abas ocultas, e o delta real mantém a frequência do clock correta mesmo assim.
   useEffect(() => {
-    if (!clockRunning || !hasClock) return
+    if (!rodando) return
     let last = performance.now()
     const iv = window.setInterval(() => {
       const now = performance.now()
@@ -65,7 +64,7 @@ export default function App() {
       last = now
     }, 50)
     return () => window.clearInterval(iv)
-  }, [clockRunning, hasClock, tickClocks])
+  }, [rodando, tickClocks])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
