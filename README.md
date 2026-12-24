@@ -257,7 +257,7 @@ com cálculos e documentos e cuidar de tarefas pessoais. Cada um funciona sozinh
 ### Para engenharia e cálculo
 
 <table>
-<tr><td width="44"></td><td width="150"><b>MC&nbsp;Livre</b></td><td width="480">Folha de cálculo de engenharia: fórmulas com unidades, matrizes, gráficos e memorial em PDF</td><td width="150"><i>em&nbsp;produção</i></td></tr>
+<tr><td width="44"><img src="https://raw.githubusercontent.com/HeraldoAntunes/mc-livre/main/docs/img/icone.png" alt="" width="36"></td><td width="150"><b>MC&nbsp;Livre</b></td><td width="480">Folha de cálculo de engenharia: fórmulas com unidades, matrizes, gráficos e memorial em PDF</td><td width="150"><a href="https://github.com/HeraldoAntunes/mc-livre">GitHub</a>&nbsp;·&nbsp;<a href="https://github.com/HeraldoAntunes/mc-livre/releases">Testar</a></td></tr>
 <tr><td width="44"><img src="https://raw.githubusercontent.com/HeraldoAntunes/bancada-livre/main/src/assets/icone.svg" alt="" width="36"></td><td width="150"><b>Bancada&nbsp;Livre</b></td><td width="480"><b>Simulador de lógica digital: portas, CIs 74xx, flip-flops e tabela-verdade · você está aqui</b></td><td width="150"><a href="https://github.com/HeraldoAntunes/bancada-livre">GitHub</a>&nbsp;·&nbsp;<a href="https://github.com/HeraldoAntunes/bancada-livre/releases/latest">Baixar</a></td></tr>
 </table>
 
